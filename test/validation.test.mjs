@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -999,3 +1000,15 @@ for (const [label, file, change, message] of SHARED_RULES) {
     assert.match(result.stderr, message);
   });
 }
+
+test("the counties listed for each location change only on purpose", async () => {
+  const locations = await readData("locations.json");
+  const fingerprint = (kind) => {
+    const rows = Object.entries(locations[kind]).map(([name, { county_ids }]) => `${name}:${[...county_ids].sort()}`);
+    return createHash("sha256").update(rows.sort().join("\n")).digest("hex");
+  };
+  assert.deepEqual([fingerprint("zips"), fingerprint("places")], [
+    "a2d82720a931b8fa4c9ce71d95654acfd4baabe956bfb7bf68b4e7a78f5f3445",
+    "a2281e06c5f703b5aa09286616d486624019ff2334b5b684654cce6880d797bb",
+  ]);
+});
