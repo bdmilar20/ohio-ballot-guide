@@ -35,19 +35,11 @@ import { readFile, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 
 import {
-  accessibleBallotUrl,
-  classifyCountyResponse,
   createVendorClient,
   electionIdFromKey,
-  hiddenFields,
-  listingUrl,
   parseArgs,
-  parseListing,
-  parsePrecincts,
-  requireSameStamp,
-  vendorSlug,
+  readFirstBallot,
   VendorTransportError,
-  walkBallot,
 } from "./ingest/vtrapp.mjs";
 import { possiblePublishedIssueMatch } from "./project-vtrapp.mjs";
 
@@ -69,70 +61,6 @@ export function issueBodyText(contest) {
 
 export function bodyDigest(body) {
   return `sha256:${createHash("sha256").update(body).digest("hex")}`;
-}
-
-/**
- * Reads one county's first accessible ballot and returns its issue contests.
- *
- * A county that cannot be read is recorded while the rest of the state keeps
- * running, so one timeout does not hide the other findings. The caller still
- * refuses to replace the certified artifact unless every enumerable county was
- * read successfully.
- */
-export async function readCountyIssues({ client, countyId, electionKey }) {
-  const slug = vendorSlug(countyId);
-  const listing = listingUrl(slug, client.base);
-
-  const first = await client.request(listing);
-  const response = classifyCountyResponse(first);
-  if (response !== "served") throw new Error(`the vendor response is "${response}", not a served county`);
-
-  const parsedListing = parseListing(first.body);
-  if (!parsedListing.elections.some((option) => option.value === electionKey)) {
-    throw new Error(`election ${electionKey} is not offered`);
-  }
-
-  const selected = await client.post(listing, {
-    ...hiddenFields(first.body),
-    cmbelectionlist: electionKey,
-    __EVENTTARGET: "cmbelectionlist",
-    __EVENTARGUMENT: "",
-  });
-  if (selected.status !== 200) throw new Error(`selecting the election returned HTTP ${selected.status}`);
-  await client.pause();
-
-  const listed = await client.post(listing, {
-    ...hiddenFields(selected.body),
-    cmbelectionlist: electionKey,
-    cmbDistrictCat: "",
-    btnsubmit: "Find Ballots",
-  });
-  if (listed.status !== 200) throw new Error(`the precinct list returned HTTP ${listed.status}`);
-  requireSameStamp(countyId, parsedListing.sourceUpdatedRaw, listed.body, "the precinct list");
-
-  const { precincts } = parsePrecincts(listed.body);
-  if (precincts.length === 0) throw new Error("no precincts parsed from the listing");
-  const precinct = precincts[0];
-  const url = accessibleBallotUrl(
-    slug,
-    { electionKey, precinctId: precinct.id, style: precinct.vendor_style },
-    client.base,
-  );
-
-  const contests = await walkBallot({ client, url, countyId, precinct });
-
-  // The body is evidence only if the county did not replace its election data
-  // while the ballot was being walked. This is the same boundary the full
-  // ingest enforces around a precinct walk.
-  const after = await client.request(listing);
-  if (after.status !== 200) throw new Error(`the post-walk listing returned HTTP ${after.status}`);
-  requireSameStamp(countyId, parsedListing.sourceUpdatedRaw, after.body, "the post-walk listing");
-
-  return {
-    precinct: precinct.id,
-    contests_read: contests.length,
-    issues: contests.filter((contest) => contest.kind === "issue"),
-  };
 }
 
 /**
@@ -260,8 +188,8 @@ async function main() {
   for (const [index, countyId] of counties.entries()) {
     process.stderr.write(`[${index + 1}/${counties.length}] ${countyId}\n`);
     try {
-      const read = await readCountyIssues({ client, countyId, electionKey });
-      countyIssues[countyId] = read.issues;
+      const { contests } = await readFirstBallot({ client, countyId, electionKey });
+      countyIssues[countyId] = contests.filter((contest) => contest.kind === "issue");
     } catch (error) {
       // Recorded per county so one unreachable board cannot end the run.
       failures[countyId] = error instanceof VendorTransportError ? `transport: ${error.message}` : error.message;

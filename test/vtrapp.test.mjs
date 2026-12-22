@@ -19,6 +19,7 @@ import {
   parsePrecincts,
   parseVendorTimestamp,
   PRECINCT_TABLE_ID,
+  readFirstBallot,
   SCHEMA_VERSION,
   vendorSlug,
   walkBallot,
@@ -564,7 +565,7 @@ test("anchors the source stamp after selecting the requested election", async ()
   // election's September 30 stamp. Comparing the precinct list with the
   // opening default falsely reads this stable source as a mid-run edit.
   const selectedStamp = "09/30/26 08:14:14 AM";
-  const { snapshot } = await runCounty({
+  const overrides = {
     listingBody: `<html>
       Election data last updated: 10/19/26 09:49:23 AM<br/>
       <select name="cmbelectionlist"><option value="NONE">Select an Election Date</option>
@@ -574,8 +575,21 @@ test("anchors the source stamp after selecting the requested election", async ()
     stampAfterSelect: selectedStamp,
     stampAfterSubmit: selectedStamp,
     stampAfterReselect: selectedStamp,
-  });
+  };
+  const { snapshot } = await runCounty(overrides);
 
+  const vendor = fakeVendor({
+    ...overrides,
+    precinctBody: twoRowTable,
+    ballots: { "01____1": [panel("For Mayor", "Ada Lovelace")] },
+  });
+  const read = await readFirstBallot({
+    client: createVendorClient({ fetchImpl: vendor.fetchImpl, delayMs: 0 }),
+    countyId: "miami",
+    electionKey: "20261103G",
+  });
+  assert.equal(read.source_updated_at, "2026-09-30T08:14:14-04:00");
+  assert.deepEqual(read.contests.map(({ title }) => title), ["For Mayor"]);
   assert.equal(snapshot.source.source_updated_at, "2026-09-30T08:14:14-04:00");
 });
 
