@@ -1,0 +1,128 @@
+#!/usr/bin/env python3
+import hashlib
+import json
+import os
+from pathlib import Path
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+
+HOME_REPO = Path(__file__).resolve().parent.parent
+DEADLINE = time.monotonic() + 570
+MAX_BLOCKS = 3
+
+
+def git(cwd, *args):
+    return os.fsdecode(subprocess.check_output(["git", "--no-optional-locks", "-C", str(cwd), *args]))
+
+
+def absolute(cwd, *args):
+    return git(cwd, "rev-parse", "--path-format=absolute", *args).removesuffix("\n")
+
+
+def repo_root(cwd):
+    try:
+        if absolute(cwd, "--git-common-dir") == absolute(HOME_REPO, "--git-common-dir"):
+            return Path(absolute(cwd, "--show-toplevel"))
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return HOME_REPO
+
+
+def content(path):
+    if path.is_symlink():
+        return os.readlink(path)
+    if not path.is_file() or path.name.startswith(".env"):
+        return None
+    return [path.stat().st_mode & 0o111, hashlib.sha256(path.read_bytes()).hexdigest()]
+
+
+def fingerprint(root, commands):
+    names = git(root, "ls-files", "-z", "--cached", "--others", "--exclude-standard").split("\0")
+    files = [(name, content(root / name)) for name in sorted(set(names)) if name]
+    return hashlib.sha256(json.dumps([files, commands]).encode()).hexdigest()
+
+
+def load(file):
+    try:
+        return json.loads(file.read_text())
+    except (OSError, ValueError, RecursionError):
+        return None
+
+
+def previous(file):
+    if not file.exists():
+        return {"failed": None, "blocks": 0}
+    state = load(file)
+    valid = isinstance(state, dict) and "failed" in state and state.get("blocks") in range(1, MAX_BLOCKS + 1)
+    return state if valid else None
+
+
+def save(file, state):
+    try:
+        file.write_text(json.dumps(state))
+    except OSError:
+        pass
+    return load(file) == state
+
+
+def run(command, root):
+    env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
+    env.pop("NODE_USE_SYSTEM_CA", None)
+    env.pop("NODE_TEST_CONTEXT", None)
+    with tempfile.TemporaryFile() as log:
+        process = subprocess.Popen(command, shell=True, cwd=root, env=env, stdin=subprocess.DEVNULL,
+                                   stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+        note = ""
+        try:
+            status = process.wait(timeout=max(1, DEADLINE - time.monotonic()))
+        except subprocess.TimeoutExpired:
+            status, note = 1, "\nTimed out."
+        finally:
+            if process.poll() is None:
+                os.killpg(process.pid, signal.SIGKILL)
+                process.wait()
+        if not status:
+            return None
+        log.seek(max(0, log.seek(0, os.SEEK_END) - 6000))
+        return f"{log.read().decode(errors='replace')}{note}\nFailed: {command}"
+
+
+def block(reason, last):
+    if last:
+        print(json.dumps({"systemMessage": "Checks still fail. Stopping without a pass."}))
+        return 0
+    print(f"{reason}\nFix the cause before finishing.", file=sys.stderr)
+    return 2
+
+
+def main(commands, cwd, session, continuing):
+    root = repo_root(cwd)
+    git_folder = Path(absolute(root, "--git-path", "."))
+    passes = git_folder / "stop-check.json"
+    failures = git_folder / f"stop-check-{hashlib.sha256(str(session).encode()).hexdigest()[:16]}.json"
+    current = fingerprint(root, commands)
+    if load(passes) == {"passed": current}:
+        return 0
+    state = previous(failures) if continuing else {"failed": None, "blocks": 0}
+    if state and state["failed"] == current:
+        return block("", True)
+    failure = next(filter(None, (run(command, root) for command in commands)), None)
+    if failure is None:
+        save(passes, {"passed": current})
+        return 0
+    if state is None or state["blocks"] >= MAX_BLOCKS:
+        return block(failure, True)
+    saved = save(failures, {"failed": current, "blocks": state["blocks"] + 1})
+    return block(failure, continuing and not saved)
+
+
+if __name__ == "__main__":
+    event = json.load(sys.stdin)
+    again = event.get("stop_hook_active", False)
+    try:
+        sys.exit(main(sys.argv[1:], event.get("cwd") or HOME_REPO, event.get("session_id"), again))
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        sys.exit(block(error, again))
