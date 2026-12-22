@@ -107,7 +107,7 @@ function assertRefreshManifest(summary, inputTexts) {
   try {
     digest = manifestDigest(JSON.parse(text));
   } catch (error) {
-    throw new Error(`refresh bundle has an unreadable ${REFRESH_MANIFEST_FILE}: ${error.message}`);
+    throw new Error(`refresh bundle has an unreadable ${REFRESH_MANIFEST_FILE}: ${error.message}`, { cause: error });
   }
   if (digest !== summary.manifest_sha256) {
     throw new Error(
@@ -226,7 +226,7 @@ if (process.argv[1] && import.meta.url === new URL(`file://${process.argv[1]}`).
         candidateText = await readFile(candidatePath, "utf8");
       } catch (error) {
         if (error.code === "ENOENT") {
-          throw new Error(`refresh bundle is missing ${CANDIDATE_ELECTIONS_FILE}`);
+          throw new Error(`refresh bundle is missing ${CANDIDATE_ELECTIONS_FILE}`, { cause: error });
         }
         throw error;
       }

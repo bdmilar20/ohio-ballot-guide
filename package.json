@@ -8,9 +8,12 @@
     "generate:statewide-issues": "node scripts/build-statewide-issues.mjs",
     "generate:refresh-config": "node scripts/build-refresh-config.mjs",
     "check": "node scripts/validate-data.mjs && node scripts/validate-candidate-facts.mjs && node scripts/check-refresh-config.mjs",
+    "check:all": "npm run lint && npm run check && npm test && npm run test:e2e",
     "check:refresh-config": "node scripts/check-refresh-config.mjs",
     "check:links": "node scripts/check-links.mjs",
+    "lint": "eslint .",
     "test": "node --test",
+    "test:e2e": "playwright test",
     "ingest:vtrapp": "node scripts/ingest/vtrapp.mjs",
     "project:vtrapp": "node scripts/project-vtrapp.mjs",
     "refresh:vtrapp": "node scripts/refresh-vtrapp.mjs",
@@ -19,5 +22,11 @@
     "map:offices": "node scripts/map-office-titles.mjs",
     "gate:vtrapp": "node scripts/gate-vtrapp.mjs",
     "verify": "node scripts/verify-tip.mjs"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@playwright/test": "^1.66.1",
+    "eslint": "^10.17.0",
+    "globals": "^17.15.1"
   }
 }

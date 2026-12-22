@@ -504,7 +504,6 @@ h2 {
   text-underline-offset: 0.22rem;
 }
 
-/* The whole card is the tap target, not just the date text. */
 .essentials strong a::after {
   content: "";
   position: absolute;

@@ -17,6 +17,7 @@ import {
   sourceLabel,
   upcomingElections,
 } from "./src/lookup.mjs?v=20261021";
+import { scheduleTimeout } from "./src/timer.mjs";
 
 const OFFICIAL_VOTING_SCHEDULE_URL =
   "https://www.ohiosos.gov/elections/voting-schedule-text-only";
@@ -79,10 +80,7 @@ let activeElection;
 let scheduledElections = [];
 let activeQuery = "";
 
-// The address bar is the only state this guide keeps. replaceState rather than
-// pushState: a voter who searches twice should still have one Back step out of
-// the page, and the link stays copyable either way.
-function setGuideUrl(query, countyId = null) {
+function replaceGuideUrl(query, countyId = null) {
   const search = guideSearch({ query, countyId });
   if (!search) return;
   window.history.replaceState(null, "", `${window.location.pathname}${search}`);
@@ -139,9 +137,7 @@ function candidateItem(candidate, { showParty }) {
   return item;
 }
 
-// Plain-language description of the office itself, collapsed by default so the
-// candidate list stays the first thing a voter reads.
-function renderOfficeNote(node, race, sequenceLabel) {
+function renderCollapsedOfficeNote(node, race, sequenceLabel) {
   const note = node.querySelector(".office-note");
   const office = offices[race.office_id];
 
@@ -218,15 +214,12 @@ function renderRace(race, sequenceLabel = null) {
 
   if (onBallot.length === 0) list.remove();
 
-  renderOfficeNote(node, race, sequenceLabel);
+  renderCollapsedOfficeNote(node, race, sequenceLabel);
 
   node.querySelector(".verified").textContent = `Verified ${displayDate(race.last_verified)}`;
   return node;
 }
 
-// Every contest renders. The statewide list used to collapse after three cards,
-// which hid both Ohio Supreme Court seats — the contests voters know least
-// about — behind a button, on the ballot where judicial races sit last.
 function renderRaces(container, races) {
   const sequenceLabels = contestSequenceLabels(races);
   container.replaceChildren(
@@ -392,9 +385,6 @@ function renderCoverageSummary() {
   ].join(" ");
 }
 
-// The headline number for a result, rendered before any contest card so the
-// count is read first. It renders again once a county is known, because the
-// county section is most of what a voter is counting.
 function renderBallotCoverage(countyId = null) {
   const coverage = ballotCoverage(activeElection, {
     countyId,
@@ -419,7 +409,7 @@ function showCountyResource(countyId) {
 
 function showCounty(countyId) {
   const county = locations.counties[countyId];
-  setGuideUrl(activeQuery, countyId);
+  replaceGuideUrl(activeQuery, countyId);
   renderBallotCoverage(countyId);
   const countyElection = activeElection.counties[countyId];
   const races = racesForCounty(countyId, activeElection.counties);
@@ -495,11 +485,10 @@ function showGuide(query, { scroll = true, countyId = null } = {}) {
 
   const location = resolveLocation(query, locations);
   activeQuery = query;
-  setGuideUrl(query);
+  replaceGuideUrl(query);
   const hasBallotDetails = hasPublishedBallotDetails(activeElection);
   renderBallotCoverage();
-  // A county carried in the link only counts if the match actually crosses it.
-  const linkedCounty =
+  const matchingLinkedCounty =
     countyId && location?.county_ids.includes(countyId) ? countyId : null;
   resultKicker.textContent = location ? `${location.display_name} match` : "Statewide guide";
   resultSummary.textContent = location
@@ -520,8 +509,8 @@ function showGuide(query, { scroll = true, countyId = null } = {}) {
       "Ballot details are not published yet.",
       "This date applies only where an election is scheduled. Use the official sample-ballot link below to confirm whether you have an election and see your local contests.",
     );
-    if (linkedCounty) {
-      showCountyResource(linkedCounty);
+    if (matchingLinkedCounty) {
+      showCountyResource(matchingLinkedCounty);
     } else if (location?.county_ids.length > 1) {
       renderCountyChoice(location, (chosen) => {
         countyChoice.hidden = true;
@@ -535,8 +524,8 @@ function showGuide(query, { scroll = true, countyId = null } = {}) {
       "No Ohio match for that search.",
       `The guide covers ${locations.meta.counts.zips.toLocaleString("en-US")} Ohio ZIP codes and ${locations.meta.counts.places.toLocaleString("en-US")} Ohio place names, so check the spelling or try your ZIP code. Published statewide contests apply throughout Ohio.`,
     );
-  } else if (linkedCounty) {
-    showCounty(linkedCounty);
+  } else if (matchingLinkedCounty) {
+    showCounty(matchingLinkedCounty);
   } else if (location.county_ids.length > 1) {
     setNotice(
       "County confirmation needed.",
@@ -548,7 +537,7 @@ function showGuide(query, { scroll = true, countyId = null } = {}) {
   }
 
   results.hidden = false;
-  if (scroll) results.scrollIntoView({ behavior: "smooth", block: "start" });
+  if (scroll) results.scrollIntoView({ block: "start" });
 }
 
 setControlsDisabled(true);
@@ -572,11 +561,9 @@ copyLink.addEventListener("click", async () => {
     await navigator.clipboard.writeText(window.location.href);
     copyLink.textContent = "Link copied";
   } catch {
-    // Clipboard access is denied in some browsers and every insecure context.
-    // The address bar already holds the shareable link, so say so.
     copyLink.textContent = "Copy the address bar link";
   }
-  window.setTimeout(() => {
+  scheduleTimeout(() => {
     copyLink.textContent = COPY_LINK_LABEL;
   }, 4000);
 });
@@ -585,7 +572,6 @@ newSearch.addEventListener("click", () => {
   input.focus();
   window.scrollTo({
     top: Math.max(0, input.getBoundingClientRect().top + window.scrollY - 160),
-    behavior: "smooth",
   });
 });
 

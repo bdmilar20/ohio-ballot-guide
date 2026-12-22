@@ -365,7 +365,7 @@ async function prepareOutputDirectory(outputDirectory, manifest) {
   try {
     await mkdir(outputDirectory);
   } catch (error) {
-    if (error.code === "EEXIST") throw new Error(`output directory already exists: ${outputDirectory}`);
+    if (error.code === "EEXIST") throw new Error(`output directory already exists: ${outputDirectory}`, { cause: error });
     throw error;
   }
   await writeJson(join(outputDirectory, REFRESH_MANIFEST_FILE), manifest);

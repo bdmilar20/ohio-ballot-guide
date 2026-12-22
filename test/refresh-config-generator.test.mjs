@@ -9,7 +9,6 @@ import {
   electionCycleStart,
   GENERATED_BY,
   maxSourceAgeHoursFor,
-  outstandingDecisions,
   readDecisions,
   refreshConfigArtifact,
 } from "../scripts/build-refresh-config.mjs";
