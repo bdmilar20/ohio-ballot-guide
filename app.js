@@ -406,6 +406,27 @@ function showCountyResource(countyId) {
   countyResource.hidden = false;
 }
 
+function clearCounty() {
+  for (const node of [
+    coverageNotice,
+    countyOptions,
+    countyResourceLabel,
+    localTitle,
+    localCoverageSummary,
+    localContainer,
+    localIssuesContainer,
+  ]) {
+    node.replaceChildren();
+  }
+  for (const link of [countyBoardLink, localSource]) {
+    link.removeAttribute("href");
+    link.removeAttribute("aria-label");
+  }
+  for (const section of [countyChoice, countyResource, localSection, localIssueSection]) {
+    section.hidden = true;
+  }
+}
+
 function showCounty(countyId) {
   const county = locations.counties[countyId];
   replaceGuideUrl(activeQuery, countyId);
@@ -463,8 +484,10 @@ function renderCountyChoice(location, selectCounty = showCounty) {
       button.type = "button";
       button.textContent = county.name;
       button.addEventListener("click", () => {
-        selectCounty(county.id);
-        countyBoardLink.focus();
+        orFail(() => {
+          selectCounty(county.id);
+          countyBoardLink.focus();
+        });
       });
       return button;
     }),
@@ -485,6 +508,7 @@ function showGuide(query, { scroll = true, countyId = null } = {}) {
     return;
   }
 
+  clearCounty();
   const location = resolveLocation(query, locations);
   activeQuery = query;
   replaceGuideUrl(query);
@@ -500,11 +524,6 @@ function showGuide(query, { scroll = true, countyId = null } = {}) {
     : `“${query.trim()}” is not an Ohio ZIP code or place name this guide recognizes. ${
         hasBallotDetails ? "The statewide guide" : "The published election schedule"
       } is available below.`;
-
-  countyChoice.hidden = true;
-  countyResource.hidden = true;
-  localSection.hidden = true;
-  localIssueSection.hidden = true;
 
   if (!hasBallotDetails) {
     setNotice(
@@ -542,17 +561,60 @@ function showGuide(query, { scroll = true, countyId = null } = {}) {
   if (scroll) results.scrollIntoView({ block: "start" });
 }
 
+function showFailure(error) {
+  setControlsDisabled(true);
+  results.hidden = true;
+  dateCard.hidden = true;
+  heroElectionDate.textContent = "Election date unavailable";
+  dataStatus.hidden = false;
+  dataStatus.textContent = "Election data could not be loaded. Please try again later.";
+  console.error(error);
+}
+
+function orFail(action) {
+  try {
+    action();
+  } catch (error) {
+    showFailure(error);
+  }
+}
+
+function isHttpsUrl(value) {
+  return URL.canParse(value) && new URL(value).protocol === "https:";
+}
+
+function assertCompleteData() {
+  const require = (complete) => {
+    if (!complete) throw new Error("Election data is incomplete");
+  };
+  const { zips, places, counties } = locations;
+  require([zips, places, offices].every((map) => Object.keys(map ?? {}).length > 0));
+  require(data.meta?.last_reviewed && locations.meta?.counts);
+  for (const { county_ids: countyIds } of [...Object.values(zips), ...Object.values(places)]) {
+    require(countyIds?.length > 0);
+    require(countyIds.every((id) => counties?.[id]?.name && isHttpsUrl(countyBoards?.[id])));
+  }
+  if (!activeElection) return;
+  const { name, polls, early_voting_end, registration_deadline, official_info_url } = activeElection;
+  require(name && polls?.open && polls.close && early_voting_end && registration_deadline);
+  require(isHttpsUrl(official_info_url));
+  for (const id of countiesWithContests(activeElection)) {
+    const { coverage } = activeElection.counties[id];
+    require(counties[id]?.name && coverage?.scope && coverage.summary && isHttpsUrl(coverage.source_url));
+  }
+}
+
 setControlsDisabled(true);
 
 form.addEventListener("submit", (event) => {
   event.preventDefault();
-  showGuide(input.value);
+  orFail(() => showGuide(input.value));
 });
 
 for (const quickPick of quickPicks) {
   quickPick.addEventListener("click", () => {
     input.value = quickPick.dataset.location;
-    showGuide(input.value);
+    orFail(() => showGuide(input.value));
   });
 }
 
@@ -590,9 +652,9 @@ try {
     loadJson("./data/offices.json").then(({ offices: entries }) => entries),
     loadJson("./data/county-boards.json").then(({ counties }) => counties),
   ]);
-  if (!locations.counties || !offices || !countyBoards) throw new Error("Election data is incomplete");
   scheduledElections = upcomingElections(data.elections);
   activeElection = scheduledElections[0];
+  assertCompleteData();
   reviewDate.textContent = displayDate(data.meta.last_reviewed);
 
   if (!activeElection) {
@@ -620,9 +682,5 @@ try {
     }
   }
 } catch (error) {
-  dataStatus.hidden = false;
-  dataStatus.textContent = "Election data could not be loaded. Please try again later.";
-  if (!activeElection) heroElectionDate.textContent = "Election date unavailable";
-  setControlsDisabled(true);
-  console.error(error);
+  showFailure(error);
 }

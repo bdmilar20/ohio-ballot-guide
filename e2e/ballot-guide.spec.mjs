@@ -313,3 +313,95 @@ for (const file of ["elections", "locations", "offices", "county-boards"]) {
     await expect(page.locator("#results")).toBeHidden();
   });
 }
+
+async function serveChanged(page, file, change) {
+  await page.route(`**/data/${file}.json`, async (route) => {
+    const body = await (await route.fetch()).json();
+    change(body);
+    await route.fulfill({ json: body });
+  });
+}
+
+async function expectUnavailable(page) {
+  await expect(page.locator("#data-status")).toHaveText("Election data could not be loaded. Please try again later.");
+  await expect(page.locator("#hero-election-date")).toHaveText("Election date unavailable");
+  await expect(page.locator("#date-card")).toBeHidden();
+  await expect(page.locator("#location-form button[type='submit']")).toBeDisabled();
+  await expect(page.locator("[data-location]:enabled")).toHaveCount(0);
+  await expect(page.locator("#results")).toBeHidden();
+}
+
+async function search(page, query) {
+  await page.fill("#location", query);
+  await page.press("#location", "Enter");
+}
+
+test("a missing county board blocks two searches in a row", async ({ page, baseURL }) => {
+  await preparePage(page, baseURL);
+  await serveChanged(page, "county-boards", ({ counties }) => delete counties.adams);
+  await page.goto("/");
+
+  await expectUnavailable(page);
+  await search(page, "Cleveland");
+  await search(page, "45693");
+  await expectUnavailable(page);
+});
+
+const INCOMPLETE_DATA = [
+  ["no ZIP map", "locations", (body) => delete body.zips],
+  ["an empty ZIP map", "locations", (body) => (body.zips = {})],
+  ["no place map", "locations", (body) => delete body.places],
+  ["an empty place map", "locations", (body) => (body.places = {})],
+  ["no office map", "offices", (body) => delete body.offices],
+  ["an empty office map", "offices", (body) => (body.offices = {})],
+  ["no review date", "elections", (body) => delete body.meta.last_reviewed],
+  ["no election name", "elections", (body) => delete body.elections[0].name],
+  ["no county coverage", "elections", (body) => delete body.elections[0].counties.adams.coverage],
+  ["an unnamed county", "locations", (body) => delete body.counties.adams.name],
+  ["an insecure board link", "county-boards", (body) => (body.counties.adams = "http://example.com/")],
+];
+
+for (const [label, file, change] of INCOMPLETE_DATA) {
+  test(`data with ${label} is reported and no ballot is offered`, async ({ page, baseURL }) => {
+    await preparePage(page, baseURL);
+    await serveChanged(page, file, change);
+    await page.goto("/?q=Cleveland");
+
+    await expectUnavailable(page);
+  });
+}
+
+test("each search replaces everything the previous county showed", async ({ page, baseURL }) => {
+  const monitor = await preparePage(page, baseURL);
+  await openGuide(page);
+
+  for (const [query, choices] of [["43235", true], ["Atlantis", false]]) {
+    await search(page, "45693");
+    await expect(page.locator("#local-title")).toHaveText("Adams County ballot content");
+    await search(page, query);
+
+    await expect(page.locator("#coverage-notice")).not.toContainText("Adams County");
+    for (const id of ["local-title", "local-coverage-summary", "local-races", "local-issues", "county-resource-label"]) {
+      await expect(page.locator(`#${id}`)).toBeEmpty();
+    }
+    for (const id of ["local-source", "county-board-link"]) {
+      await expect(page.locator(`#${id}`)).not.toHaveAttribute("href");
+    }
+    await expect(page.locator("#county-options button")).toHaveCount(choices ? 2 : 0);
+  }
+  monitor.assertClean();
+});
+
+test("a search that fails part way hides the earlier county and stops searching", async ({ page, baseURL }) => {
+  await preparePage(page, baseURL);
+  await serveChanged(page, "elections", (body) => {
+    body.elections[0].counties.adams.races[0].source_url = "http://example.com/";
+  });
+  await openGuide(page);
+
+  await search(page, "Cleveland");
+  await expect(page.locator("#local-title")).toHaveText("Cuyahoga County ballot content");
+  await search(page, "45693");
+
+  await expectUnavailable(page);
+});
