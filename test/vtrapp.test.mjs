@@ -72,6 +72,10 @@ test("applies Ohio's offset, not UTC, on both sides of a DST change", () => {
   assert.equal(parseVendorTimestamp("11/30/26 12:00:00 AM").iso, "2026-11-30T00:00:00-05:00");
 });
 
+test("reads the hour repeated when daylight saving ends as the earlier instant", () => {
+  assert.equal(parseVendorTimestamp("11/01/26 01:30:00 AM").iso, "2026-11-01T01:30:00-04:00");
+});
+
 test("rejects a timestamp it does not understand rather than guessing", () => {
   for (const bad of ["2026-10-12T14:32:40Z", "10/12/26 14:32:40", "", "10/12/2026 02:32:40 PM"]) {
     assert.throws(() => parseVendorTimestamp(bad), /Unrecognized vendor timestamp/);
