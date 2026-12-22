@@ -1,0 +1,280 @@
+import { expect, test } from "@playwright/test";
+
+const POPULATED_TIME = new Date("2026-10-21T16:00:00Z");
+const SCHEDULE_ONLY_TIME = new Date("2026-12-21T16:00:00Z");
+
+async function expectNoHorizontalOverflow(page) {
+  const dimensions = await page.evaluate(() => ({
+    scrollWidth: document.documentElement.scrollWidth,
+    innerWidth: window.innerWidth,
+  }));
+  expect(dimensions.scrollWidth).toBeLessThanOrEqual(dimensions.innerWidth);
+}
+
+async function preparePage(page, baseURL, fixedTime = POPULATED_TIME) {
+  const baseOrigin = new URL(baseURL).origin;
+  const consoleErrors = [];
+  const pageErrors = [];
+  const failedRequests = [];
+
+  page.on("console", (message) => {
+    if (message.type() === "error") consoleErrors.push(message.text());
+  });
+  page.on("pageerror", (error) => {
+    pageErrors.push(error.message);
+  });
+  page.on("response", (response) => {
+    const origin = new URL(response.url()).origin;
+    if (origin === baseOrigin && response.status() >= 400) {
+      failedRequests.push(`${response.status()} ${response.url()}`);
+    }
+  });
+  page.on("requestfailed", (request) => {
+    const origin = new URL(request.url()).origin;
+    if (origin === baseOrigin) {
+      failedRequests.push(`FAILED ${request.url()}`);
+    }
+  });
+
+  await page.route("**/*", (route) => {
+    const requestUrl = new URL(route.request().url());
+    if (requestUrl.origin === baseOrigin) return route.continue();
+    return route.abort();
+  });
+
+  await page.clock.setFixedTime(fixedTime);
+
+  return {
+    assertClean() {
+      expect(consoleErrors).toEqual([]);
+      expect(pageErrors).toEqual([]);
+      expect(failedRequests).toEqual([]);
+    },
+  };
+}
+
+async function openGuide(page, url = "/") {
+  await page.goto(url);
+  await expect(page.locator("#location-form button[type='submit']")).toBeEnabled();
+}
+
+test("loads cleanly without console errors, failed requests, or sideways scroll", async ({ page, baseURL }) => {
+  const monitor = await preparePage(page, baseURL);
+  await openGuide(page);
+
+  await expect(page.locator("#hero-election-date")).toContainText("November 3, 2026");
+  await expect(page.locator("#date-card")).toBeVisible();
+  await expect(page.locator("#data-status")).toBeHidden();
+  await expectNoHorizontalOverflow(page);
+  monitor.assertClean();
+});
+
+test("ZIP lookup shows county contests, coverage count first, and collapsed office notes", async ({ page, baseURL }) => {
+  const monitor = await preparePage(page, baseURL);
+  await openGuide(page);
+
+  await page.fill("#location", "45693");
+  await page.click("#location-form button[type='submit']");
+
+  await expect(page.locator("#results")).toBeVisible();
+  await expect(page.locator("#result-kicker")).toHaveText("45693 match");
+  await expect(page.locator("#ballot-coverage-counts")).toContainText("Adams County");
+  await expect(page.locator("#local-title")).toHaveText("Adams County ballot content");
+  await expect(page.locator("#county-board-link")).toHaveAttribute("href", /^https:\/\//);
+
+  const officeNotes = page.locator("#statewide-races details.office-note");
+  expect(await officeNotes.count()).toBeGreaterThan(0);
+  const openCount = await officeNotes.evaluateAll(
+    (elements) => elements.filter((element) => element.open).length,
+  );
+  expect(openCount).toBe(0);
+
+  await expectNoHorizontalOverflow(page);
+  monitor.assertClean();
+});
+
+test("city lookup shows county results directly for a single-county city", async ({ page, baseURL }) => {
+  const monitor = await preparePage(page, baseURL);
+  await openGuide(page);
+
+  await page.fill("#location", "Cleveland");
+  await page.click("#location-form button[type='submit']");
+
+  await expect(page.locator("#results")).toBeVisible();
+  await expect(page.locator("#result-kicker")).toHaveText("Cleveland match");
+  await expect(page.locator("#county-choice")).toBeHidden();
+  await expect(page.locator("#local-title")).toHaveText("Cuyahoga County ballot content");
+  await expect(page.locator("#county-resource-label")).toHaveText("Cuyahoga County election office");
+  await expectNoHorizontalOverflow(page);
+  monitor.assertClean();
+});
+
+test("unknown place shows its message while keeping statewide contests available", async ({ page, baseURL }) => {
+  const monitor = await preparePage(page, baseURL);
+  await openGuide(page);
+
+  await page.fill("#location", "Atlantis");
+  await page.click("#location-form button[type='submit']");
+
+  await expect(page.locator("#results")).toBeVisible();
+  await expect(page.locator("#result-summary")).toContainText(
+    "“Atlantis” is not an Ohio ZIP code or place name this guide recognizes.",
+  );
+  await expect(page.locator("#coverage-notice")).toContainText("No Ohio match for that search.");
+  await expect(page.locator("#local-section")).toBeHidden();
+  await expect(page.locator("#statewide-section")).toBeVisible();
+  await expectNoHorizontalOverflow(page);
+  monitor.assertClean();
+});
+
+test("place crossing counties asks for the county before showing county content", async ({ page, baseURL }) => {
+  const monitor = await preparePage(page, baseURL);
+  await openGuide(page);
+
+  await page.fill("#location", "Chillicothe");
+  await page.click("#location-form button[type='submit']");
+
+  await expect(page.locator("#county-choice")).toBeVisible();
+  await expect(page.locator("#county-choice-prompt")).toContainText(
+    "Chillicothe addresses fall in more than one county. Choose your county:",
+  );
+  await expect(page.locator("#county-options button")).toHaveText([
+    "Ross County",
+    "Jackson County",
+    "Pike County",
+  ]);
+  await expect(page.locator("#local-section")).toBeHidden();
+  await expectNoHorizontalOverflow(page);
+
+  await page.locator("#county-options button", { hasText: "Ross County" }).click();
+  await expect(page.locator("#county-choice")).toBeHidden();
+  await expect(page.locator("#county-resource-label")).toHaveText("Ross County election office");
+  await expectNoHorizontalOverflow(page);
+  monitor.assertClean();
+});
+
+test("supports keyboard submission and county selection", async ({ page, baseURL }) => {
+  const monitor = await preparePage(page, baseURL);
+  await openGuide(page);
+
+  const input = page.locator("#location");
+  await input.focus();
+  await page.keyboard.type("43235");
+  await page.keyboard.press("Enter");
+
+  await expect(page.locator("#county-choice")).toBeVisible();
+  await expect(page.locator("#county-choice-prompt")).toContainText(
+    "ZIP 43235 crosses county lines. Choose your county:",
+  );
+  const franklinButton = page.locator("#county-options button", { hasText: "Franklin County" });
+  await franklinButton.focus();
+  await page.keyboard.press("Enter");
+
+  await expect(page.locator("#local-title")).toHaveText("Franklin County ballot content");
+  await expect(page.locator("#ballot-coverage-counts")).toContainText("Franklin County");
+  await expectNoHorizontalOverflow(page);
+  monitor.assertClean();
+});
+
+test("replaces history state across repeated searches", async ({ page, baseURL }) => {
+  const monitor = await preparePage(page, baseURL);
+  await openGuide(page);
+
+  const initialLength = await page.evaluate(() => window.history.length);
+
+  await page.fill("#location", "Cleveland");
+  await page.click("#location-form button[type='submit']");
+  await expect(page).toHaveURL(/\?q=Cleveland&county=cuyahoga$/);
+
+  await page.fill("#location", "45693");
+  await page.click("#location-form button[type='submit']");
+  await expect(page).toHaveURL(/\?q=45693&county=adams$/);
+
+  const finalLength = await page.evaluate(() => window.history.length);
+  expect(finalLength).toBe(initialLength);
+  monitor.assertClean();
+});
+
+test("ignores a county query parameter that does not match the searched location", async ({ page, baseURL }) => {
+  const monitor = await preparePage(page, baseURL);
+  await openGuide(page, "/?q=43215&county=adams");
+
+  await expect(page.locator("#results")).toBeVisible();
+  await expect(page.locator("#local-title")).toHaveText("Franklin County ballot content");
+  await expect(page.locator("#county-resource-label")).toHaveText("Franklin County election office");
+  monitor.assertClean();
+});
+
+test("shows address-bar fallback when clipboard copy fails", async ({ page, baseURL }) => {
+  const monitor = await preparePage(page, baseURL);
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: {
+        writeText: () => Promise.reject(new Error("Clipboard blocked")),
+      },
+    });
+  });
+  await openGuide(page);
+
+  await page.fill("#location", "Cleveland");
+  await page.click("#location-form button[type='submit']");
+  await page.click("#copy-link");
+
+  await expect(page.locator("#copy-link")).toHaveText("Copy the address bar link");
+  monitor.assertClean();
+});
+
+test("shows schedule-only guidance after the populated election passes", async ({ page, baseURL }) => {
+  const monitor = await preparePage(page, baseURL, SCHEDULE_ONLY_TIME);
+  await openGuide(page);
+
+  await expect(page.locator("#hero-election-date")).toContainText("May 4, 2027");
+  await page.fill("#location", "Cleveland");
+  await page.click("#location-form button[type='submit']");
+
+  await expect(page.locator("#coverage-notice")).toContainText("Ballot details are not published yet.");
+  await expect(page.locator("#county-resource-label")).toHaveText("Cuyahoga County election office");
+  await expect(page.locator("#ballot-coverage")).toBeHidden();
+  await expectNoHorizontalOverflow(page);
+  monitor.assertClean();
+});
+
+test.describe("reduced motion", () => {
+  test.use({ reducedMotion: "reduce" });
+
+  test("honors prefers-reduced-motion in stylesheets", async ({ page, baseURL }) => {
+    const monitor = await preparePage(page, baseURL);
+    await openGuide(page);
+
+    const motion = await page.evaluate(() => {
+      const rootStyle = window.getComputedStyle(document.documentElement);
+      const buttonStyle = window.getComputedStyle(
+        document.querySelector("#location-form button[type='submit']"),
+      );
+      return {
+        scrollBehavior: rootStyle.scrollBehavior,
+        transitionDuration: buttonStyle.transitionDuration,
+      };
+    });
+
+    expect(motion.scrollBehavior).toBe("auto");
+    expect(Number.parseFloat(motion.transitionDuration)).toBeLessThanOrEqual(0.001);
+    monitor.assertClean();
+  });
+
+  test("jumps to results and back without animated scrolling", async ({ page, baseURL }) => {
+    const monitor = await preparePage(page, baseURL);
+    await openGuide(page);
+    const positionAfter = (selector) => page.evaluate((target) => {
+      document.querySelector(target).click();
+      return window.scrollY;
+    }, selector);
+
+    await page.fill("#location", "Cleveland");
+    expect(await positionAfter("#location-form button[type='submit']")).toBeGreaterThan(100);
+    const results = await page.evaluate(() => window.scrollY);
+    expect(await positionAfter("#new-search")).toBeLessThan(results);
+    monitor.assertClean();
+  });
+});

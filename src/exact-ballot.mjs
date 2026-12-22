@@ -75,10 +75,7 @@ const SUFFIXES = new Map([
   ["WLS", "WELLS"],
 ].flatMap(([abbreviation, name]) => [[abbreviation, abbreviation], [name, abbreviation]]));
 
-// USPS Publication 28 Appendix C1 also lists the forms people commonly type,
-// not just the primary name and standard abbreviation above. LA and PLC are
-// retained as short legacy forms found in address datasets.
-for (const [alias, abbreviation] of [
+const USPS_SUFFIX_ALIASES_AND_LEGACY_FORMS = [
   ["ALLEE", "ALY"], ["ALLY", "ALY"], ["ANEX", "ANX"], ["ANNX", "ANX"],
   ["AV", "AVE"], ["AVEN", "AVE"], ["AVENU", "AVE"], ["AVN", "AVE"], ["AVNUE", "AVE"],
   ["BAYOO", "BYU"], ["BLUF", "BLF"], ["BOT", "BTM"], ["BOTTM", "BTM"],
@@ -122,7 +119,8 @@ for (const [alias, abbreviation] of [
   ["VDCT", "VIA"], ["VIADCT", "VIA"], ["VILL", "VLG"], ["VILLAG", "VLG"],
   ["VILLG", "VLG"], ["VILLIAGE", "VLG"], ["VIST", "VIS"], ["VST", "VIS"],
   ["VSTA", "VIS"], ["WALKS", "WALK"], ["WY", "WAY"],
-]) {
+];
+for (const [alias, abbreviation] of USPS_SUFFIX_ALIASES_AND_LEGACY_FORMS) {
   SUFFIXES.set(alias, abbreviation);
 }
 
@@ -198,7 +196,7 @@ function normalizeStreetPart(value, { allowEmpty = false } = {}) {
     .replace(/\s+/g, " ");
 
   if (!normalized && !allowEmpty) throw new TypeError("street name is required");
-  if (normalized && !/^[A-Z0-9][A-Z0-9 '\-]*$/.test(normalized)) {
+  if (normalized && !/^[A-Z0-9][A-Z0-9 '-]*$/.test(normalized)) {
     throw new TypeError("street fields contain unsupported characters");
   }
   return normalized;

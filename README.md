@@ -31,11 +31,13 @@ Open <http://localhost:4173>.
 ## Validate
 
 ```bash
+npm run lint
 npm run check
 npm test
+npm run test:e2e
 ```
 
-Both run offline and are the gate for every change.
+All four run offline (`npm run check:all` runs them in order) and are the gate for every change.
 
 Separately, `npm run check:links` resolves every official URL the data cites
 and reports the ones that have rotted. It drives a headless Chrome and talks to

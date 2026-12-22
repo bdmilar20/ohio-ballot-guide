@@ -1,6 +1,5 @@
-# The same gate the repository uses locally: `npm run check` then `npm test`.
-# There is no install step because this project has no dependencies and no
-# lockfile — adding `npm ci` here would fail, not protect anything.
+# The same offline gate the repository uses locally: install dev dependencies,
+# lint, validate data, run unit tests, install Chromium, and run Playwright E2E tests.
 name: check
 
 on:
@@ -25,7 +24,15 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
+      - name: Install dev dependencies
+        run: npm ci
+      - name: Lint code
+        run: npm run lint
       - name: Validate the data and the generated refresh config
         run: npm run check
       - name: Run the test suite
         run: npm test
+      - name: Install Chromium for Playwright
+        run: npx playwright install --with-deps chromium
+      - name: Run browser E2E tests
+        run: npm run test:e2e

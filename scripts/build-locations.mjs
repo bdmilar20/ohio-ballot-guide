@@ -58,7 +58,7 @@ export function countySlug(namelsad) {
 }
 
 function splitLines(text) {
-  return text.replace(/^﻿/, "").split(/\r?\n/).filter((line) => line.length > 0);
+  return text.replace(/^\uFEFF/, "").split(/\r?\n/).filter((line) => line.length > 0);
 }
 
 function parseDelimited(text, delimiter) {
