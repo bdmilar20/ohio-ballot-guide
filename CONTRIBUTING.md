@@ -258,6 +258,29 @@ freshness stamp, parsed rows above zero and equal to the rows the vendor
 listed, no skipped or unparsed rows, no blocker, and no transport error.
 Checking only some of those leaves a hand-edited `true` that still validates.
 
+## Surveying what a county ballot costs to publish
+
+`data/vtrapp-contest-survey.json` is generated. It walks one ballot in every
+enumerable county and classifies each contest with the projector's own exported
+rules, so the survey cannot claim coverage the projector does not have:
+
+```bash
+npm run survey:contests -- --election 20261103G --partial .cache/contests.ndjson
+```
+
+It talks to the live vendor, so **run it by hand, never from CI**. `--partial`
+journals each county as it is read, and a rerun with the same path resumes
+there; failed counties are never journaled. `--limit <n>` requires `--out`,
+because a short run is internally consistent and must not replace the full
+artifact. One ballot per county undercounts contests that vary by precinct, so
+these are not county coverage figures.
+
+`npm run map:offices` is offline. It reports which surveyed local office titles
+`data/office-title-patterns.json` can label, and fails on an unlabelled title or
+an unused pattern. Matching is exact on purpose: a misspelled title is listed
+whole as a correction, because a rule loose enough to absorb it could label an
+office wrong.
+
 ## Deciding a county is settled enough to publish
 
 A county's stamp age does not decide this; whether the stamp has stopped moving
@@ -630,7 +653,9 @@ npm run verify -- --tip 3115500 --base origin/main
 It resolves the SHA, checks out that commit alone in a throwaway worktree, and
 re-reads `git rev-parse HEAD` **inside that worktree** before believing any
 result from it. Then it checks the tree is clean, the signature verifies, and
-the tip contains `--base`, and runs `npm run check` and `npm test` there. Your
+the tip contains `--base`, and runs `npm run check` and `npm test` there, with
+inherited `NODE_TEST_*` variables removed because they make `node --test` exit 0
+without running anything. Your
 own working tree is never touched, so it is safe to run mid-change.
 
 The signature step asks `git verify-commit`, not whether `%G?` is `G`. The two
