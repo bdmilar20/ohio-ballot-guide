@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -24,8 +25,6 @@ test("builds a control that cannot be the real document", () => {
   );
 });
 
-// A statute path ends in a dot segment that belongs to the section number, not
-// to a file extension.
 test("leaves a statute number intact", () => {
   assert.equal(
     controlFor("https://codes.ohio.gov/ohio-revised-code/section-3501.04"),
@@ -33,8 +32,6 @@ test("leaves a statute number intact", () => {
   );
 });
 
-// Franklin County serves its candidate list from /getmedia/<guid>/<filename>
-// and keys on the GUID alone, so a changed filename returns the identical PDF.
 test("changes the GUID when a path has one", () => {
   const control = controlFor(
     "https://vote.franklincountyohio.gov/getmedia/e0a4ca45-6893-45c1-8190-87696f8804b4/2026-General-Candidate-List-5",
@@ -71,7 +68,6 @@ test("collects every cited URL in the published data", async () => {
     "includes labelled supplemental and office-description sources",
   );
 
-  // Every county board is cited, so the audit cannot silently skip counties.
   const boards = await readData("county-boards.json");
   assert.equal(
     labels.filter((label) => label.startsWith("county-boards.")).length,
@@ -80,9 +76,6 @@ test("collects every cited URL in the published data", async () => {
   );
 });
 
-// The audit claims to cover every cited URL. locations.json is generated, but
-// the files it is generated from are cited in its meta, and omitting them left
-// the build inputs unaudited while this test still passed.
 test("collects the generated locations file's own sources", async () => {
   const locations = await readData("locations.json");
   const citations = collectCitations(
@@ -130,8 +123,6 @@ test("refuses to build an audit without the locations file", async () => {
   const offices = await readData("offices.json");
   const boards = await readData("county-boards.json");
 
-  // Completeness fails closed: an incomplete sweep must not be returnable as
-  // if it covered every cited URL.
   assert.throws(
     () => collectCitations(elections, offices, boards),
     /needs data\/locations\.json/,
@@ -175,9 +166,6 @@ test("refuses to build an audit without candidate facts", async () => {
   );
 });
 
-// 429 and 5xx mean the origin never served the document. An honest 404 on the
-// control proves the origin discriminates — it does not make the unread URL
-// dead. This is the verdict table, pinned so no live sweep is needed to trust it.
 test("never calls a retryable status broken, whatever the control says", () => {
   const base = { failure: null, hasResponse: true, challenged: false, byStatus: true, byMime: false, byPage: false };
 
@@ -189,8 +177,6 @@ test("never calls a retryable status broken, whatever the control says", () => {
     );
   }
 
-  // A real 404 against a control that proves the origin answers honestly is
-  // the one case that earns "broken".
   assert.equal(classify({ ...base, status: 404 }), "broken");
   assert.equal(classify({ ...base, status: 410 }), "broken");
   assert.equal(classify({ ...base, status: 200 }), "ok");
@@ -199,20 +185,14 @@ test("never calls a retryable status broken, whatever the control says", () => {
 test("classifies the rest of the verdict table", () => {
   const ok = { failure: null, hasResponse: true, challenged: false, byStatus: true, byMime: false, byPage: false };
 
-  // No response at all is an error, not a judgement about the URL.
   assert.equal(classify({ ...ok, status: null, failure: "timed out", hasResponse: false }), "error");
-  // A challenge or maintenance page tells us nothing either way.
   assert.equal(classify({ ...ok, status: 404, challenged: true }), "unverified");
-  // No discriminator at all: the control answered exactly like the target.
   assert.equal(
     classify({ ...ok, status: 404, byStatus: false, byMime: false, byPage: false }),
     "unverified",
   );
-  // Content type and rendered page are the discriminators left for a PDF and
-  // for a single-page app that serves one shell for every path.
   assert.equal(classify({ ...ok, status: 200, byStatus: false, byMime: true }), "ok");
   assert.equal(classify({ ...ok, status: 200, byStatus: false, byPage: true }), "ok");
-  // A 3xx that stopped at the redirect is not a 2xx and not retryable.
   assert.equal(classify({ ...ok, status: 302 }), "broken");
 });
 
@@ -228,12 +208,35 @@ test("isRetryableStatus covers 429 and the 5xx range only", () => {
   assert.ok(!isRetryableStatus(undefined));
 });
 
-// The candidate list is paths, not installed binaries. Picking the first
-// truthy string picked the macOS Chrome path on every Linux box.
 test("finds Chrome by executable access, not by list order", async () => {
   assert.equal(await findChrome(["/nonexistent/chrome", "/bin/sh"]), "/bin/sh");
   assert.equal(await findChrome(["/nonexistent/chrome", "/also/not/here"]), null);
   assert.equal(await findChrome([]), null);
-  // A directory is not an executable file, even though it exists.
   assert.equal(await findChrome(["/tmp", "/bin/sh"]), "/bin/sh");
+});
+
+test("refuses a pause whose fourfold retry would overflow the timer", () => {
+  for (const flag of ["--delay", "--slow-delay"]) {
+    const run = spawnSync(
+      process.execPath,
+      [join(projectRoot, "scripts", "check-links.mjs"), "--only=no-cited-url-matches-this", `${flag}=536870912`],
+      { encoding: "utf8" },
+    );
+    assert.equal(run.status, 1);
+    assert.match(run.stderr, new RegExp(`${flag} must be at most 536870911 milliseconds`));
+  }
+});
+
+test("refuses a pause it cannot read instead of dropping the pacing", () => {
+  for (const flag of ["--delay", "--slow-delay"]) {
+    for (const value of ["fast", "", "  ", "-1"]) {
+      const run = spawnSync(
+        process.execPath,
+        [join(projectRoot, "scripts", "check-links.mjs"), "--only=no-cited-url-matches-this", `${flag}=${value}`],
+        { encoding: "utf8" },
+      );
+      assert.equal(run.status, 1, `${flag}=${JSON.stringify(value)} must be refused`);
+      assert.match(run.stderr, new RegExp(`${flag} must be a nonnegative number of milliseconds`));
+    }
+  }
 });

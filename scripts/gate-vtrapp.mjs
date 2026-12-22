@@ -1,23 +1,8 @@
-// Decides which counties may be published, from the stamp log rather than from
-// a chosen age limit. See scripts/vtrapp-stamp-log.mjs for why.
-//
-// Report what the log currently supports:
-//
-//   npm run gate:vtrapp
-//
-// Gate a finished refresh bundle before applying its candidate diff. Every
-// county in the bundle must be settled, at the stamp the walk actually saw:
-//
-//   npm run gate:vtrapp -- --refresh .cache/vtrapp-refresh-2026-10-20
-//
-// Exits nonzero when any county in a bundle fails, so it can sit in front of
-// publishing without anyone having to read its output.
-
 import { readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
-import { parseArgs } from "./ingest/vtrapp.mjs";
+import { nonnegativeFlag, parseArgs } from "./ingest/vtrapp.mjs";
 import {
   CANDIDATE_ELECTIONS_FILE,
   candidateDigest,
@@ -31,7 +16,7 @@ import { assertSettled, assertStampLog, DEFAULT_QUIET_HOURS, settlement } from "
 
 const STATUS_ORDER = ["settled", "unsettled", "moving", "seen-once", "unobserved", "inconsistent"];
 
-export function formatSettlement(counties) {
+function formatSettlement(counties) {
   const byStatus = new Map(STATUS_ORDER.map((status) => [status, []]));
   for (const result of Object.values(counties)) {
     if (!byStatus.has(result.status)) byStatus.set(result.status, []);
@@ -45,17 +30,6 @@ export function formatSettlement(counties) {
   return lines;
 }
 
-/**
- * Checks a refresh bundle's artifact-level claims before any publication
- * decision reads it.
- *
- * `inputTexts` is the bundle's own copies of the projection inputs, keyed by
- * filename. When given, each recorded digest is verified against the bytes
- * beside it: without that, `summary.inputs` is a claim about a file nobody
- * compared, and an edited bundled input would pass the gate. `manifest.json`
- * is accepted in the same map and checked the same way, by the semantic digest
- * the refresh records.
- */
 export function assertRefreshBundle(summary, candidateText, inputTexts = null) {
   if (summary?.schema_version !== REFRESH_BUNDLE_SCHEMA_VERSION) {
     throw new Error(`refresh summary must be schema ${REFRESH_BUNDLE_SCHEMA_VERSION}`);
@@ -90,12 +64,6 @@ export function assertRefreshBundle(summary, candidateText, inputTexts = null) {
   return summary;
 }
 
-/**
- * The manifest holds the office mappings and age limits the run projected
- * under. It is verified by semantic digest rather than bytes, for the reason
- * canonicalJson gives: reformatting changes no decision, and a changed
- * decision is what must fail.
- */
 function assertRefreshManifest(summary, inputTexts) {
   if (!/^sha256:[0-9a-f]{64}$/.test(summary.manifest_sha256)) {
     throw new Error("refresh summary has no valid manifest_sha256, so its projection decisions are unrecorded");
@@ -137,29 +105,8 @@ function assertRefreshInputs(summary, inputTexts) {
   }
 }
 
-/**
- * Gates every job in a refresh summary.
- *
- * The walk's own stamp and fetch time are used as the final sighting, which is
- * what closes the gap between the last survey and the ingest: a board that
- * edited in that window moved the stamp, and the job fails rather than
- * publishing data nobody watched settle.
- */
 export function gateRefresh(log, summary, { quietHours = DEFAULT_QUIET_HOURS, candidateText } = {}) {
   assertRefreshBundle(summary, candidateText);
-  // The artifact-level checks above prove this is a complete bundle and that
-  // its summary describes the exact candidate file beside it. Each job must
-  // also carry the four fields the settlement decision reads: a missing one
-  // would otherwise surface as the county being "unsettled", which reads as a
-  // finding about a board rather than a malformed bundle.
-  //
-  // The election key is the one whose absence is not merely confusing. A stamp
-  // is only comparable to another stamp for the same election, and nothing
-  // downstream notices the mismatch: the settlement rule compares the strings
-  // it is given, so a log of November stamps will happily settle a May bundle
-  // whose stamp happens to match, and report it as watched evidence. That is a
-  // malformed bundle, not an unsettled county, so it fails here -- before any
-  // county's settlement is evaluated.
   const logElection = log?.meta?.election?.vendor_key;
   if (!logElection) throw new Error("the stamp log does not name the election it observes");
   for (const [index, job] of summary.jobs.entries()) {
@@ -192,20 +139,13 @@ export function gateRefresh(log, summary, { quietHours = DEFAULT_QUIET_HOURS, ca
   });
 }
 
-if (process.argv[1] && import.meta.url === new URL(`file://${process.argv[1]}`).href) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
     const args = parseArgs(process.argv.slice(2));
-    const quietHours = Number(args["quiet-hours"] ?? DEFAULT_QUIET_HOURS);
-    if (!Number.isFinite(quietHours) || quietHours < 0) {
-      throw new Error(`--quiet-hours must be a nonnegative number, not ${JSON.stringify(args["quiet-hours"])}`);
-    }
+    const quietHours = nonnegativeFlag("quiet-hours", args["quiet-hours"] ?? DEFAULT_QUIET_HOURS);
     const logPath = args.log ? resolve(args.log) : new URL("../data/vtrapp-stamp-log.json", import.meta.url);
     const log = JSON.parse(await readFile(logPath, "utf8"));
 
-    // `npm run check` validates the committed log, but --log takes any file and
-    // this command makes a publication decision from it. Validating here means
-    // the gate cannot read a log that never went through check: the same rules,
-    // from the same function, so the two cannot drift apart.
     const boardsUrl = new URL("../data/county-boards.json", import.meta.url);
     const { counties: boards } = JSON.parse(await readFile(boardsUrl, "utf8"));
     assertStampLog(log, { countyIds: Object.keys(boards) });
@@ -230,19 +170,10 @@ if (process.argv[1] && import.meta.url === new URL(`file://${process.argv[1]}`).
         }
         throw error;
       }
-      // The digest proves this is the candidate described by the refresh, but
-      // a hand-built summary could still claim that invalid data was checked.
-      // Re-run the canonical offline validator against the exact file before
-      // any source-stamp evidence is allowed to approve it.
-      // The bundle's own input copies, so the digests in its summary are
-      // compared against bytes rather than taken on trust, and so the
-      // validator below reads the same files the projection did.
       const inputTexts = {};
       const inputPaths = {};
       for (const file of [...REFRESH_INPUT_FILES, REFRESH_MANIFEST_FILE]) {
         const path = join(refreshDirectory, file);
-        // The manifest is verified here but is not one of the validator's
-        // positional data files, so it is deliberately absent from inputPaths.
         if (file !== REFRESH_MANIFEST_FILE) inputPaths[file] = path;
         inputTexts[file] = await readFile(path, "utf8").then(
           (text) => text,

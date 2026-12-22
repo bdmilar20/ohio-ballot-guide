@@ -94,22 +94,12 @@ const precinctRow = (id) => `<tr><td headers="Precinct_Split">${id}</td><td head
 
 const STAMP = "10/12/26 02:32:40 PM";
 
-/**
- * The precinct-list response as the vendor actually returns it: carrying its
- * own copy of the update stamp. The fixture used to omit it, which is why the
- * survey could skip the adapter's source-version gate and nothing noticed.
- */
 const table = (rows, stamp = STAMP) => `<html>
   ${stamp === null ? "" : `Election data last updated: ${stamp}<br/>`}
   <table id="tblvtrlist">
   <tr><th id="Precinct_Split">s</th><th id="Precinct_Name">n</th><th id="Style">y</th><th id="Link">l</th></tr>
   ${rows}</table></html>`;
 
-/**
- * A vendor that answers only the three requests a survey makes, so a survey
- * that started walking ballots would fail here rather than quietly cost 500
- * requests per county.
- */
 function fakeVendor({
   listingBody = LISTING,
   selectedBody = listingBody,
@@ -169,9 +159,6 @@ test("uses the vendor slug, not the county id, so van-wert is surveyed at all", 
   assert.match(record.listing_url, /\/vtrapp\/vanwert\/ballotlist\.aspx$/);
 });
 
-// A survey whose first unservable county aborted the run would report the
-// counties before it and nothing after, which reads as a short county list
-// rather than as a failure.
 test("records an unservable county as a finding rather than throwing", async () => {
   const vendor = fakeVendor({ listingBody: await fixture("not-a-customer") });
   const record = await surveyCounty({ client: clientFor(vendor), countyId: "wyandot", electionKey: "20261103G" });
@@ -192,9 +179,6 @@ test("separates a county that is served from one that carries this election", as
   assert.match(record.blocked, /election 20261103G is absent/);
 });
 
-// The point of calling assertEnumeration rather than restating its rules: a
-// row the adapter refuses to parse has to block the county here too, or the
-// survey advertises coverage the adapter will decline to produce.
 test("blocks a county on the adapter's own enumeration gate, not a second copy of it", async () => {
   const vendor = fakeVendor({
     precinctBody: table(`${precinctRow("01____1")}<tr><td colspan="4">1 <a href="#">2</a></td></tr>`),
@@ -203,7 +187,6 @@ test("blocks a county on the adapter's own enumeration gate, not a second copy o
 
   assert.equal(record.enumerable, false);
   assert.match(record.blocked, /row\(s\) this adapter does not parse/);
-  // The adapter names the county; the record is already keyed by it.
   assert.doesNotMatch(record.blocked, /^adams: /);
   assert.deepEqual(record.unexplained_row_reasons, { "neither the header row nor a precinct row": 1 });
 });
@@ -221,10 +204,6 @@ test("keeps the row evidence on a blocked county so the reason can be diagnosed"
   assert.deepEqual(record.skipped_row_reasons, { "no ballot links in the Link cell": 1 });
 });
 
-// The survey applies requireSameStamp at the same boundary ingestCounty does.
-// Without it a board editing between the opening GET and the precinct-list POST
-// is surveyed as fine and then refused by the adapter, which is the drift
-// direction that reads as coverage.
 test("blocks a county whose source stamp changed mid-flow", async () => {
   const vendor = fakeVendor({
     precinctBody: table(precinctRow("01____1"), "10/17/26 09:15:00 AM"),
@@ -233,12 +212,10 @@ test("blocks a county whose source stamp changed mid-flow", async () => {
 
   assert.equal(record.enumerable, false);
   assert.match(record.blocked, /source changed during the run \("10\/12\/26 02:32:40 PM" -> "10\/17\/26 09:15:00 AM"\) at the precinct list/);
-  // Still a finding, not a throw, and the row evidence survives for diagnosis.
   assert.equal(record.precinct_rows_parsed, 1);
 });
 
 test("blocks a county whose precinct list carries no stamp at all", async () => {
-  // Absence is missing identity evidence, not agreement, so it fails closed.
   const vendor = fakeVendor({ precinctBody: table(precinctRow("01____1"), null) });
   const record = await surveyCounty({ client: clientFor(vendor), countyId: "adams", electionKey: "20261103G" });
 
@@ -291,8 +268,6 @@ test("writes a dated, versioned artifact that names how to rebuild it", async ()
   assert.equal(survey.meta.summary.enumerable, 1);
 });
 
-// The stamp is read in Ohio's time zone, not the surveying host's. Run from a
-// machine west of Ohio, a UTC date would name the previous day.
 test("dates the artifact by Ohio's day, not the host's", async () => {
   const survey = await surveyVtrapp({
     countyIds: ["adams"],
@@ -604,8 +579,6 @@ test("refuses a survey with no counties rather than writing an empty artifact", 
 });
 
 test("records an unanswered request as one county's finding and keeps surveying", async () => {
-  // The failure this is here for: a single vendor timeout used to propagate out
-  // of the loop and discard every county already surveyed.
   const attempted = [];
   const survey = async ({ countyId }) => {
     attempted.push(countyId);
@@ -658,10 +631,6 @@ test("treats temporary HTTP and unknown-slug responses as retryable rather than 
 });
 
 test("lets a parse failure end the run instead of filing it as a timeout", async () => {
-  // `transport_error` means the vendor never answered, and the artifact tells a
-  // reader to re-run. A parser regression answers every re-run the same way, so
-  // recording it under that field would ship a broken adapter as 88 counties
-  // of weather.
   await assert.rejects(
     surveyVtrapp({
       countyIds: ["adams", "wyandot"],
@@ -676,9 +645,6 @@ test("lets a parse failure end the run instead of filing it as a timeout", async
 });
 
 test("every surveyed county lands in exactly one response category", () => {
-  // Without transport_errors a county goes missing between the summary's
-  // lines. A real run hit this: Ottawa timed out, and served plus
-  // not-a-customer plus unknown-slug came to 87 of 88 with nothing objecting.
   const summary = summarize({
     adams: { response: "served", enumerable: true, precinct_rows_parsed: 27 },
     wyandot: { response: "not-a-customer", enumerable: false },

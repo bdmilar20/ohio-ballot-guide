@@ -176,6 +176,8 @@ soft-404s, reads as a verdict when it is noise:
 - `codes.ohio.gov` answers **200 for invented section numbers** and only says
   `Number Not Found` once its script has run, so the checker compares the
   rendered page, not the response.
+- A PDF renders no title to compare, so when its control does not return 404 the
+  only signal left is a control that answers with a different content type.
 - `vote.franklincountyohio.gov` serves `/getmedia/<guid>/<filename>` keyed on
   the GUID alone and ignores the filename, so the control changes the GUID.
 
@@ -229,6 +231,10 @@ write somewhere other than `data/`, and `--delay <ms>` to change the pacing
 `data/vtrapp-stamp-log.json`; pass `--log none` to keep a throwaway survey out
 of the timeline the publication gate reads, or `--log <path>` to redirect it.
 
+One timestamp covers each attempt, although its counties are read over several
+minutes. A county's quiet span in the stamp log can therefore be misstated by up
+to the length of that run, which is small against a window measured in days.
+
 A county that cannot be enumerated is a finding, not a failure — the survey
 records the reason and moves on, so one unservable county cannot truncate the
 run into a short list that reads like a complete one. A county the survey could
@@ -257,6 +263,54 @@ behind every `enumerable: true`: a served response, the election offered, a
 freshness stamp, parsed rows above zero and equal to the rows the vendor
 listed, no skipped or unparsed rows, no blocker, and no transport error.
 Checking only some of those leaves a hand-edited `true` that still validates.
+
+## Surveying what a county ballot costs to publish
+
+`data/vtrapp-contest-survey.json` is generated. It walks one ballot in every
+enumerable county and classifies each contest with the projector's own exported
+rules, so the survey cannot claim coverage the projector does not have:
+
+```bash
+npm run survey:contests -- --election 20261103G
+```
+
+It talks to the live vendor, so **run it by hand, never from CI**. `--limit <n>`
+requires `--out`, because a short run is internally consistent and must not
+replace the full artifact.
+
+To be able to resume an interrupted run, give it a journal that no earlier run
+has used, for example one named for today:
+
+```bash
+mkdir -p .cache
+npm run survey:contests -- --election 20261103G --partial .cache/contests-2026-10-20.ndjson
+```
+
+If it stops, repeat the same command to continue; counties that failed are read
+again. Delete the journal once the run succeeds. **Never reuse a finished
+journal**: the survey would skip every county in it and publish the old
+classifications under today's date and the current issue text.
+
+`automatable_share` counts contests, not distinct titles or counties:
+one county can print the same title for several seats, and a title printed in
+seventy counties is not as cheap as a title printed once. One ballot per county
+undercounts contests that vary by precinct, so these are not county coverage
+figures.
+
+`npm run map:offices` is offline. It reports which surveyed local office titles
+`data/office-title-patterns.json` can label, and fails on an unlabelled title or
+an unused pattern. Matching is exact on purpose: a misspelled title is listed
+whole as a correction, because a rule loose enough to absorb it could label an
+office wrong. Three more limits keep a wrong office off a ballot page:
+
+- Text after a known office must be in parentheses, or the title is refused.
+  Accepting free text would publish `For Mayor and County Commissioner` as
+  `mayor`. A real title that breaks this rule is listed whole.
+- A district, court division, or term is kept exactly as printed. It can be the
+  only difference between two seats on one ballot.
+- Only the ballot's own county name is removed from a title. Clinton prints `For
+  Clinton County Auditor` where other counties print `For County Auditor`; any
+  other county's name in a title is a refusal.
 
 ## Deciding a county is settled enough to publish
 
@@ -339,7 +393,7 @@ listed count, a ballot walk ends before its reported contest total, a contest
 cannot be represented without dropping source text, or the source's own update
 stamp moves mid-run.
 
-Four things about this source are not guessable and are pinned by tests:
+Seven things about this source are not guessable and are pinned by tests:
 
 - A county that does **not** use the application still answers **HTTP 200**,
   with an 861-byte `Not a Customer` page. A nonexistent slug answers 500. A
@@ -351,6 +405,16 @@ Four things about this source are not guessable and are pinned by tests:
 - A user agent that does not begin with `Mozilla/5.0` gets a degraded page and
   an error instead of the precinct table, so the client sends
   `Mozilla/5.0 (compatible; ohio-ballot-guide/0.1; manual ingest)`.
+- The opening page may default to **another election**. Miami's opened on a
+  special election with a different update stamp, so stamps are compared only
+  from the page that selects the requested election onward.
+- Erie prints its write-in row with a Unicode hyphen (U+2010). A pattern that
+  expects an ASCII hyphen would publish a candidate named "Write-in". Match the
+  dash variants; never normalize the stored text, because the content
+  fingerprint covers it.
+- The update stamp prints no time zone. It is read as Ohio time, and a time in
+  the hour repeated when daylight saving ends is read as the earlier, daylight
+  instant.
 
 Each snapshot stores the vendor's `Election data last updated` stamp, resolved
 to an exact instant in Ohio's time zone, plus its age in hours. Across the 72
@@ -366,7 +430,12 @@ markup changes, and say so in the commit.
 
 County boards do not title the same statewide amendment consistently, so the
 projector recognizes one by its complete ballot body as well as by its heading.
-That body is generated from every county the coverage survey marks enumerable:
+In November 2026, Lorain and Tuscarawas folded "Proposed Constitutional
+Amendment" into the title: the title rule recognized Issue 3 in 68 of 70
+counties, and the body matched in all 70. The key leaves the heading out for
+that reason; a missed match shows a voter the same amendment twice.
+
+The body text is generated from every county the coverage survey marks enumerable:
 
 ```bash
 npm run generate:statewide-issues -- --election 20261103G
@@ -376,8 +445,12 @@ The command walks one ballot in every enumerable county and replaces
 `data/statewide-issue-text.json` only after every county responds and prints
 exactly one copy of the same body for each published statewide issue. It refuses
 partial runs, transport failures, missing issues, duplicate copies, and any
-one-byte disagreement. Review the generated diff and run `npm run check`; the
-validator independently requires the artifact to cover the current enumerable
+one-byte disagreement. That agreement between independent county boards is the
+evidence for the certified text, so investigate a disagreement and never settle
+it by majority. If no county's title names the published issue, the command
+refuses rather than guess from the most common text.
+
+Review the generated diff and run `npm run check`; the validator independently requires the artifact to cover the current enumerable
 county set with zero failures.
 
 ## Reviewing and projecting a ballot snapshot
@@ -630,7 +703,9 @@ npm run verify -- --tip 3115500 --base origin/main
 It resolves the SHA, checks out that commit alone in a throwaway worktree, and
 re-reads `git rev-parse HEAD` **inside that worktree** before believing any
 result from it. Then it checks the tree is clean, the signature verifies, and
-the tip contains `--base`, and runs `npm run check` and `npm test` there. Your
+the tip contains `--base`, and runs `npm run check` and `npm test` there, with
+inherited `NODE_TEST_*` variables removed because they make `node --test` exit 0
+without running anything. Your
 own working tree is never touched, so it is safe to run mid-change.
 
 The signature step asks `git verify-commit`, not whether `%G?` is `G`. The two

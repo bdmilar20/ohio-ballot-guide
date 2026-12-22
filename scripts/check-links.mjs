@@ -1,12 +1,11 @@
-// Resolves every URL the guide cites and reports the ones that have
-// rotted. Run it by hand, never from CI: it drives a real browser and it walks
-// www.boe.ohio.gov, which hosts about fifty county board sites and rate-limits
-// concurrent callers. See CONTRIBUTING.md.
 import { spawn } from "node:child_process";
 import { constants as fsConstants } from "node:fs";
 import { access, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+
+import { delayFlag, parseArgs } from "./ingest/vtrapp.mjs";
 
 const CHROME_CANDIDATES = [
   process.env.CHROME_PATH,
@@ -17,17 +16,11 @@ const CHROME_CANDIDATES = [
   "/usr/bin/chromium-browser",
 ].filter(Boolean);
 
-// A board that serves a maintenance page for every path, real or invented,
-// cannot tell us anything. These titles mean "ask again later", not "missing".
 const CHALLENGE_PATTERN = /just a moment|security verification|attention required|website maintenance/i;
 const NAVIGATION_TIMEOUT_MS = 30_000;
-// www.boe.ohio.gov answered concurrency 4 with 429s and its maintenance page.
 const SLOW_HOST_PATTERN = /(^|\.)boe\.ohio\.gov$/;
 
 export function collectCitations(elections, offices, countyBoards, locations, candidateFacts) {
-  // Required, not optional. An audit that quietly skips a data file is worse
-  // than no audit: it reports "every cited URL" over an incomplete sweep. The
-  // build inputs went unchecked for exactly this reason, so this fails closed.
   if (locations?.meta?.sources == null) {
     throw new TypeError(
       "collectCitations needs data/locations.json as its fourth argument: its meta.sources are cited URLs too",
@@ -82,9 +75,6 @@ export function collectCitations(elections, offices, countyBoards, locations, ca
     cite(url, `county-boards.${countyId}`);
   }
 
-  // locations.json is generated, but the Census and GeoNames files it is
-  // generated from are cited in its meta and rot like anything else. Leaving
-  // them out meant the build inputs were the one thing never audited.
   cite(locations.meta.source_url, "locations.meta.source_url");
   for (const source of locations.meta.sources) {
     cite(source.url, `locations — ${source.id ?? source.name}`);
@@ -107,16 +97,10 @@ export function collectCitations(elections, offices, countyBoards, locations, ca
   return byUrl;
 }
 
-// 429 and 5xx say "ask again later", not "gone". The origin never served the
-// document, so nothing was read and no control can make the silence mean
-// something: an honest 404 on the control proves the origin discriminates, not
-// that this URL is dead. Calling these broken is the one mistake this tool
-// exists to avoid.
 export function isRetryableStatus(status) {
   return status === 429 || (typeof status === "number" && status >= 500 && status < 600);
 }
 
-// Pure so the verdict table can be pinned by tests instead of by a live sweep.
 export function classify({ status, failure, hasResponse, challenged, byStatus, byMime, byPage }) {
   if (failure && !hasResponse) return "error";
   if (isRetryableStatus(status)) return "unverified";
@@ -126,14 +110,6 @@ export function classify({ status, failure, hasResponse, challenged, byStatus, b
   return "broken";
 }
 
-// A bogus sibling of the same shape. If this resolves the way the real URL
-// does, the origin is not answering questions and a 404 on the real URL would
-// mean nothing.
-//
-// Mutating the last path segment is not always enough. Franklin County serves
-// its candidate list from /getmedia/<guid>/<filename>, keyed on the GUID
-// alone: change the filename and it returns the identical PDF. Where a GUID is
-// present it is the only part worth changing.
 const GUID_SEGMENT = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const CONTROL_SUFFIX = "-ohio-ballot-guide-control-404";
 
@@ -153,8 +129,6 @@ export function controlFor(url) {
   }
 
   const last = segments.pop();
-  // Only a real file extension moves to the end. Statute paths such as
-  // section-3501.04 end in a dot segment that is part of the name.
   const extension = last.match(/\.[a-z]{2,5}$/i);
   if (last === "") {
     segments.push(CONTROL_SUFFIX.slice(1), "");
@@ -167,17 +141,13 @@ export function controlFor(url) {
   return control.toString();
 }
 
-// `.filter(Boolean)` already dropped an unset CHROME_PATH, so picking the first
-// truthy candidate would always pick the first *path* — on Linux, the macOS
-// Google Chrome path that is not there. Only an executable file counts.
 export async function findChrome(candidates = CHROME_CANDIDATES) {
   for (const candidate of candidates) {
     try {
       await access(candidate, fsConstants.X_OK);
-      // X_OK on a directory only means "searchable", so it passes for /tmp.
       if ((await stat(candidate)).isFile()) return candidate;
     } catch {
-      // Not installed here; try the next one.
+      continue;
     }
   }
   return null;
@@ -212,8 +182,6 @@ async function launchChrome() {
         resolve(Number(match[1]));
       }
     });
-    // An unhandled "error" event on a child process throws, so a binary that
-    // cannot be executed has to be caught here rather than left to crash.
     chrome.on("error", (error) => {
       clearTimeout(timer);
       reject(new Error(`Could not start ${executablePath}: ${error.message}`));
@@ -268,7 +236,6 @@ async function connect(port) {
 
 function probeOnce(client, url) {
   return new Promise((resolve) => {
-    const redirects = [];
     let documentRequestId = null;
     let response = null;
     let failure = null;
@@ -276,7 +243,7 @@ function probeOnce(client, url) {
     const finish = () => {
       clearTimeout(timer);
       client.listeners.delete(listener);
-      resolve({ response, redirects, failure });
+      resolve({ response, failure });
     };
 
     const listener = (message) => {
@@ -284,9 +251,6 @@ function probeOnce(client, url) {
       if (method === "Network.requestWillBeSent" && params.type === "Document") {
         if (documentRequestId === null || documentRequestId === params.requestId) {
           documentRequestId = params.requestId;
-          if (params.redirectResponse) {
-            redirects.push({ from: params.redirectResponse.url, status: params.redirectResponse.status });
-          }
         }
       }
       if (method === "Network.responseReceived" && params.requestId === documentRequestId) {
@@ -296,8 +260,6 @@ function probeOnce(client, url) {
           url: params.response.url,
           length: Number(params.response.headers?.["content-length"] ?? params.response.encodedDataLength ?? 0),
         };
-        // A PDF with downloads denied never finishes loading; the response is
-        // the answer we came for.
         if (!params.response.mimeType.startsWith("text/html")) finish();
       }
       if (method === "Network.loadingFinished" && params.requestId === documentRequestId) {
@@ -323,9 +285,6 @@ function probeOnce(client, url) {
   });
 }
 
-// Reads the rendered page, not the raw response. Several official sites are
-// single-page apps that serve the same shell for every path and only reveal
-// "Number Not Found" after their script runs.
 async function describe(client) {
   const evaluate = async (expression) => {
     const result = await client.send("Runtime.evaluate", { expression, returnByValue: true });
@@ -347,25 +306,21 @@ async function describe(client) {
   }
 }
 
+const RETRY_PAUSE_MULTIPLE = 4;
+
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-// One retry, because a 429 or a 5xx says "later", not "gone". Both get the
-// same single retry so that describeResult can say "after a retry" about every
-// status isRetryableStatus() covers.
 async function probe(client, url, pause) {
   let attempt = await probeOnce(client, url);
   let page = attempt.response?.mimeType?.startsWith("text/html") ? await describe(client) : {};
   if (isRetryableStatus(attempt.response?.status)) {
-    await sleep(Math.max(pause, 1000) * 4);
+    await sleep(Math.max(pause, 1000) * RETRY_PAUSE_MULTIPLE);
     attempt = await probeOnce(client, url);
     page = attempt.response?.mimeType?.startsWith("text/html") ? await describe(client) : {};
   }
   return { ...attempt, title: page.title ?? null, heading: page.heading ?? null };
 }
 
-// Keeps a copy of a cited PDF so a later review is not hostage to the board's
-// uptime. Fetched from inside a page on the same origin, which is the only way
-// past bot management on several of these hosts.
 async function savePdf(client, url, directory) {
   await client.send("Page.navigate", { url: new URL("/", url).toString() });
   await sleep(1500);
@@ -418,15 +373,10 @@ function describeResult(result, controlProbe) {
     .join("  ");
 }
 
-export async function main(argv = process.argv.slice(2)) {
-  const flag = (name, fallback) => {
-    const match = argv.find((arg) => arg.startsWith(`--${name}=`));
-    return match ? match.slice(name.length + 3) : fallback;
-  };
-  const delayMs = Number(flag("delay", 1200));
-  const slowDelayMs = Number(flag("slow-delay", 2500));
-  const only = flag("only", null);
-  const saveDir = flag("save", null);
+async function main(argv) {
+  const { delay = 1200, "slow-delay": slowDelay = 2500, only, save: saveDir } = parseArgs(argv);
+  const delayMs = delayFlag("delay", delay, { longestMultiple: RETRY_PAUSE_MULTIPLE });
+  const slowDelayMs = delayFlag("slow-delay", slowDelay, { longestMultiple: RETRY_PAUSE_MULTIPLE });
 
   const root = new URL("..", import.meta.url);
   const read = async (name) => JSON.parse(await readFile(new URL(`data/${name}`, root), "utf8"));
@@ -470,8 +420,6 @@ export async function main(argv = process.argv.slice(2)) {
     const pause = SLOW_HOST_PATTERN.test(host) ? slowDelayMs : delayMs;
 
     if (host !== lastHost) {
-      // Loading the origin first lets a bot-management challenge run before
-      // the document we actually care about.
       await probeOnce(client, new URL("/", url).toString());
       lastHost = host;
       await sleep(pause);
@@ -491,12 +439,7 @@ export async function main(argv = process.argv.slice(2)) {
     const status = attempt.response?.status ?? null;
     const challenged =
       CHALLENGE_PATTERN.test(attempt.title ?? "") || CHALLENGE_PATTERN.test(controlProbe.title ?? "");
-    // A control that 404s proves the origin answers honestly. An origin that
-    // serves 200 for an invented path is a soft-404 farm: the only thing left
-    // that can discriminate is the rendered page.
     const byStatus = controlStatus !== null && controlStatus >= 400 && controlStatus !== status;
-    // Target and control answering with different content types is the only
-    // signal left for a PDF, which renders no title to compare.
     const byMime =
       !byStatus &&
       attempt.response?.mimeType != null &&
@@ -529,8 +472,7 @@ export async function main(argv = process.argv.slice(2)) {
       mimeType: attempt.response?.mimeType ?? null,
       length: attempt.response?.length ?? null,
       finalUrl: attempt.response?.url !== url ? (attempt.response?.url ?? null) : null,
-      redirects: attempt.redirects,
-      control: { url: control, status: controlStatus, byStatus, byMime, byPage },
+      control: { status: controlStatus, byMime, byPage },
       title: attempt.title,
       failure: attempt.failure,
       saved: null,
@@ -579,7 +521,6 @@ export async function main(argv = process.argv.slice(2)) {
   return broken.length > 0 ? 1 : 0;
 }
 
-// Importing this file for its helpers must not drive a browser.
-if (process.argv[1] && import.meta.url === new URL(`file://${process.argv[1]}`).href) {
-  process.exit(await main());
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  process.exit(await main(process.argv.slice(2)));
 }

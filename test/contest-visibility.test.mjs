@@ -2,13 +2,6 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 
-// The statewide list collapsed after three cards. On the 2026 general ballot
-// that put Secretary of State, Auditor, Treasurer and BOTH Ohio Supreme Court
-// seats behind a "Show all contests" button — the judicial races, which voters
-// know least about and which sit last on the printed ballot too. A voter who
-// searched their ZIP saw three contests and reasonably concluded the guide had
-// nothing else. These tests keep any of the three mechanisms from coming back.
-
 const here = (file) => new URL(`../${file}`, import.meta.url);
 const markup = await readFile(here("index.html"), "utf8");
 const app = await readFile(here("app.js"), "utf8");
@@ -35,9 +28,6 @@ test("no stylesheet rule hides a contest card", () => {
   );
 });
 
-// Scoped to the statewide section on purpose: a disclosure elsewhere on the
-// page is nobody's business here, but one wrapping the contest list means a
-// contest starts hidden again.
 function statewideSectionMarkup(html) {
   const open = html.indexOf('<section id="statewide-section">');
   assert.notEqual(open, -1, "index.html still has the statewide contests section");

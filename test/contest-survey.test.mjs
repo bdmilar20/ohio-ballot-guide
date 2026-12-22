@@ -87,18 +87,12 @@ test("a statewide race whose title and candidates both agree needs no hand entry
 });
 
 test("a statewide race the title resembles but the candidates do not is a hand entry", () => {
-  // The county prints a different candidate set under the published office
-  // name. Publishing it either way is a decision a person has to make.
   const verdict = classify(office("For Governor and Lieutenant Governor", [["Someone Else", "Democratic"]]));
   assert.deepEqual(verdict, { class: "statewide_race_needs_mapping", id: "governor" });
   assert.equal(CONTEST_CLASSES[verdict.class].needs_hand_entry, true);
 });
 
 test("a statewide race only the candidate set can see is counted as a hand entry, not as resolved", () => {
-  // Harrison's shape, and the survey must not flatter itself here: the
-  // projector refuses this contest rather than resolving it, so counting it as
-  // automatable would overstate coverage by exactly the cases that still need
-  // a human.
   const verdict = classify(office("For Govenor and Leiutenant Govenor", governorChoices));
   assert.deepEqual(verdict, { class: "statewide_race_needs_decision", id: "governor" });
   assert.equal(CONTEST_CLASSES[verdict.class].needs_hand_entry, true);
@@ -131,8 +125,6 @@ test("a local issue and a local office are told apart, and only the office costs
 });
 
 test("every class the classifier can return is declared with a hand-entry cost", () => {
-  // The share below is computed from CONTEST_CLASSES, so a class added to the
-  // classifier without a cost would silently count as automatable.
   const reachable = [
     classify(office("For Governor and Lieutenant Governor", governorChoices)),
     classify(office("For Governor and Lieutenant Governor", [["Someone Else", "Democratic"]])),
@@ -189,17 +181,12 @@ test("the summary counts instances and reports every declared class, including t
 });
 
 test("the summary of nothing is not a hundred percent", () => {
-  // An empty survey must not read as total success, which is what a naive
-  // automatable/total would produce.
   const summary = summarizeSurvey({}, {});
   assert.equal(summary.contest_instances, 0);
   assert.equal(summary.automatable_share, "0.0%");
 });
 
 test("the title index counts contests as well as counties", () => {
-  // The two figures differ, and the difference is the point: a title printed
-  // twice in one county is two contests a pattern would cover, and a set of
-  // titles cannot see the second one.
   const index = localOfficeTitleIndex({
     adams: { classes: {}, local_office_titles: { "For County Commissioner": 2, "For County Comissioner": 1 } },
     brown: { classes: {}, local_office_titles: { "For County Commissioner": 1 } },
@@ -221,8 +208,6 @@ test("a resumed walk reads back only its own election's counties", async (t) => 
   await writeFile(path, `${JSON.stringify({ election: "20261103G", county: "adams", record })}\n`);
   assert.deepEqual(await readPartial(path, "20261103G"), { adams: record });
 
-  // Resuming one election's walk from another's would report contests from
-  // the wrong ballot under this election's name.
   await assert.rejects(() => readPartial(path, "20261103S"), /holds election 20261103G/);
 });
 

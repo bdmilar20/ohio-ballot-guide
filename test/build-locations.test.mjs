@@ -22,8 +22,6 @@ function geonamesRow(zip, place, county) {
   return ["US", zip, place, "Ohio", "OH", county, "", "", "", "", "", ""].join("\t");
 }
 
-// Two counties, and a ZIP whose larger share of land is in the county with
-// fewer residents — the shape that land-area ordering gets wrong.
 async function fixture(t, { zcta, pop, geonames }) {
   const directory = await mkdtemp(join(tmpdir(), "obg-build-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
@@ -107,7 +105,6 @@ test("a place inherits every county its ZIPs touch, not GeoNames' single column"
       popRow("43005", "39002", 500),
       popRow("43005", "39001", 1_200),
     ],
-    // GeoNames files both ZIPs under City County alone.
     geonames: [geonamesRow("43004", "Big Town", "City"), geonamesRow("43005", "Big Town", "City")],
   });
 

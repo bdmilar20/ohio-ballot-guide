@@ -1,5 +1,10 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 
 import {
   buildOhioElectionSchedule,
@@ -58,4 +63,29 @@ test("rolls registration through recurring and one-off office closures", () => {
     registrationDeadline("2027-05-04", { additionalClosedDates: ["2027-04-05"] }),
     "2027-04-06",
   );
+});
+
+test("a fixed holiday on a Saturday does not close the Friday before it", () => {
+  for (const [fridayBefore, electionDate] of [
+    ["2027-12-31", "2028-01-30"],
+    ["2027-06-18", "2027-07-18"],
+    ["2026-07-03", "2026-08-02"],
+    ["2028-11-10", "2028-12-10"],
+    ["2027-12-24", "2028-01-23"],
+  ]) {
+    assert.equal(new Date(`${fridayBefore}T00:00:00Z`).getUTCDay(), 5);
+    assert.equal(registrationDeadline(electionDate), fridayBefore);
+  }
+});
+
+test("the generator writes to an output path that contains an equals sign", async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), "obg-schedule-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const out = join(directory, "year=2027.json");
+  const script = fileURLToPath(new URL("../scripts/build-election-schedule.mjs", import.meta.url));
+
+  const run = spawnSync(process.execPath, [script, "--year=2027", `--out=${out}`], { encoding: "utf8" });
+
+  assert.equal(run.status, 0, run.stderr);
+  assert.deepEqual(JSON.parse(await readFile(out, "utf8")), buildOhioElectionSchedule(2027));
 });

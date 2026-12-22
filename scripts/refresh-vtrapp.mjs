@@ -7,7 +7,7 @@ import { createHash } from "node:crypto";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { electionIdFromKey, ingestCounty, parseArgs } from "./ingest/vtrapp.mjs";
 import { officeLabeller, readPatterns, surveyedTitlesFor } from "./map-office-titles.mjs";
@@ -377,7 +377,7 @@ async function prepareOutputDirectory(outputDirectory, manifest) {
   });
 }
 
-if (process.argv[1] && import.meta.url === new URL(`file://${process.argv[1]}`).href) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   let outputDirectory = null;
   let outputPrepared = false;
   const completedJobs = [];

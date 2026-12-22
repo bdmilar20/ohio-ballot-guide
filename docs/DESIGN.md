@@ -67,12 +67,12 @@ requirements rather than preferences.
 - Nothing is communicated by color alone.
 - `prefers-reduced-motion` is honored.
 
-Only the 12px type floor is machine-checked, by `test/styles.test.mjs`. It reads
-every `font-size` declaration in `styles.css` and fails on any value it cannot
+The 12px type floor is machine-checked by `test/styles.test.mjs`. It reads every
+`font-size` declaration in `styles.css` and fails on any value it cannot
 evaluate, so a new unit or function cannot slip past by matching no pattern. The
-project has no dependencies and no build step, and a headless browser is too
-much to ask of a contributor fixing a candidate's name, so contrast and target
-size are confirmed in review against a rendered page rather than in `npm test`.
+browser tests in `e2e/` check reduced motion and sideways scrolling at 1280px
+and 390px. Contrast and target size are confirmed in review against a rendered
+page.
 Measure them before claiming them; do not assert them from the stylesheet.
 
 ## Layout

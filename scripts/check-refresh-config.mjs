@@ -4,7 +4,7 @@
 
 import { readdir, readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { buildRefreshJobs, GENERATED_BY, readDecisions } from "./build-refresh-config.mjs";
 import { electionIdFromKey } from "./ingest/vtrapp.mjs";
@@ -239,7 +239,7 @@ export async function loadRefreshConfigs(directory) {
   return Promise.all(names.map(async (name) => ({ name, manifest: await readJson(join(directory, name)) })));
 }
 
-if (process.argv[1] && import.meta.url === new URL(`file://${process.argv[1]}`).href) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
     const projectRoot = fileURLToPath(new URL("..", import.meta.url));
     const [configDirectory, electionsPath, locationsPath, officesPath, statewideIssuePath, contestSurveyPath, officeTitlePatternPath] =

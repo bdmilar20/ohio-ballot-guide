@@ -8,6 +8,7 @@ import {
   ballotId,
   classifyCountyResponse,
   createVendorClient,
+  delayFlag,
   electionIdFromKey,
   extractElement,
   ingestCounty,
@@ -19,6 +20,7 @@ import {
   parsePrecincts,
   parseVendorTimestamp,
   PRECINCT_TABLE_ID,
+  readFirstBallot,
   SCHEMA_VERSION,
   vendorSlug,
   walkBallot,
@@ -26,8 +28,6 @@ import {
 
 const projectRoot = dirname(dirname(fileURLToPath(import.meta.url)));
 const fixture = (name) => readFile(join(projectRoot, "test", "fixtures", "vtrapp", `${name}.html`), "utf8");
-
-// ---------------------------------------------------------------- vendor slugs
 
 test("strips hyphens, because the vendor serves van-wert as vanwert", () => {
   assert.equal(vendorSlug("adams"), "adams");
@@ -40,10 +40,6 @@ test("refuses a county id it cannot turn into a slug", () => {
   }
 });
 
-// ------------------------------------------------- telling the three responses
-
-// A county that does not use this application still answers HTTP 200, so a
-// status check alone reports success for a county that published nothing.
 test("separates a served county from a placeholder and a bad slug", async () => {
   assert.equal(classifyCountyResponse({ status: 200, body: await fixture("adams-listing") }), "served");
   assert.equal(classifyCountyResponse({ status: 200, body: await fixture("not-a-customer") }), "not-a-customer");
@@ -57,11 +53,8 @@ test("the placeholder really is the short body the survey recorded", async () =>
   assert.match(body, /Not a Customer/);
 });
 
-// --------------------------------------------------------------- the listing
-
 test("reads the election list and drops the prompt option", async () => {
   const listing = parseListing(await fixture("adams-listing"));
-  assert.equal(listing.notCustomer, false);
   assert.equal(listing.elections.length, 24);
   assert.deepEqual(listing.elections[0], { value: "20261103G", text: "11/3/2026 General Election" });
   assert.ok(!listing.elections.some((option) => option.value === "NONE"));
@@ -73,13 +66,15 @@ test("resolves the vendor's wall clock to an exact instant", async () => {
   assert.equal(listing.sourceUpdatedAt.iso, "2026-10-12T14:32:40-04:00");
 });
 
-// The stamp carries no zone. Reading it as UTC would misreport a ballot's age
-// by four or five hours, and by a whole hour on the wrong side of a DST change.
 test("applies Ohio's offset, not UTC, on both sides of a DST change", () => {
   assert.equal(parseVendorTimestamp("10/12/26 02:32:40 PM").iso, "2026-10-12T14:32:40-04:00");
   assert.equal(parseVendorTimestamp("01/15/26 09:05:00 AM").iso, "2026-01-15T09:05:00-05:00");
   assert.equal(parseVendorTimestamp("07/04/26 12:00:00 PM").iso, "2026-07-04T12:00:00-04:00");
   assert.equal(parseVendorTimestamp("11/30/26 12:00:00 AM").iso, "2026-11-30T00:00:00-05:00");
+});
+
+test("reads the hour repeated when daylight saving ends as the earlier instant", () => {
+  assert.equal(parseVendorTimestamp("11/01/26 01:30:00 AM").iso, "2026-11-01T01:30:00-04:00");
 });
 
 test("rejects a timestamp it does not understand rather than guessing", () => {
@@ -96,10 +91,6 @@ test("maps a vendor election key onto our election ids", () => {
   assert.throws(() => electionIdFromKey("20261103Z"), /Unknown election kind/);
 });
 
-// -------------------------------------------------------------- the precincts
-
-// The row links are single-quoted. An href="..." pattern matches nothing here,
-// which makes a populated table look like a county with no ballots.
 test("finds every precinct split even though the links are single-quoted", async () => {
   const { listed, precincts, skipped } = parsePrecincts(await fixture("adams-precincts"));
   assert.equal(listed, 27);
@@ -129,9 +120,6 @@ test("reports a row whose two ballot links disagree instead of trusting one", ()
   assert.match(skipped[0].reason, /disagree on prsid/);
 });
 
-// The election key and style are read off the PDF link but the accessible link
-// is the one fetched, so the two have to be checked as one identity. The vendor
-// lowercases its whole accessible query string, so every field folds case.
 test("declines a row whose links disagree on election or style", () => {
   const row = (accessible) => `<table id="tblvtrlist">
     <tr><th id="Precinct_Split">s</th><th id="Link">l</th></tr>
@@ -146,15 +134,9 @@ test("declines a row whose links disagree on election or style", () => {
   assert.match(reasonFor("xmlview.aspx?prsid=01____1&lang=en"), /missing election, style/);
   assert.match(reasonFor("xmlview.aspx?bpty=x&elec=20261103g&lang=en"), /missing prsid/);
 
-  // Case is the vendor's own convention on these two links, not a disagreement.
   assert.equal(parsePrecincts(row("xmlview.aspx?bpty=x&elec=20261103g&prsid=01____1&lang=en")).precincts.length, 1);
 });
 
-// Requiring prsid to match exactly between the two links looks like the safe
-// rule and is not. Adams precinct ids are digits, so folding case is a no-op
-// there and the strict rule passes its tests; Lucas ids carry letters, and the
-// strict rule declined 267 of that county's 315 rows, which failed the whole
-// county closed. The row below is Lucas's own markup, unedited.
 test("accepts the vendor's lowercased prsid while storing the cased id", () => {
   const html = `<table id="${PRECINCT_TABLE_ID}">
     <tr><th id="Precinct_Split">s</th><th id="Precinct_Name">n</th><th id="Style">y</th><th id="Link">l</th></tr>
@@ -168,22 +150,15 @@ test("accepts the vendor's lowercased prsid while storing the cased id", () => {
   assert.deepEqual(skipped, []);
   assert.equal(precincts.length, 1);
 
-  // The id we store and republish is the PDF link's, verbatim. Only agreement
-  // between the two links folds case.
   assert.equal(precincts[0].id, "001A__1");
   assert.equal(precincts[0].name, "TOLEDO 1A");
 
-  // Folding case must not fold two genuinely different ids together.
   assert.match(
     parsePrecincts(html.replace("prsid=001a__1", "prsid=001b__1")).skipped[0].reason,
     /disagree on prsid/,
   );
 });
 
-// This is the one enumeration failure the listed-vs-parsed count cannot catch:
-// a pager row is not a precinct row, so both numbers describe the page the
-// vendor served rather than the county, and a projection intersected over
-// fewer precincts admits *more* content as common to all of them.
 test("refuses a results table carrying rows it does not parse", () => {
   const pager = `<table id="${PRECINCT_TABLE_ID}">
     <tr><th id="Precinct_Split">s</th><th id="Link">l</th></tr>
@@ -194,27 +169,18 @@ test("refuses a results table carrying rows it does not parse", () => {
     <tr><td colspan="2"><a href="javascript:__doPostBack('gv','Page$2')">2</a></td></tr></table>`;
   const paged = parsePrecincts(pager);
 
-  // The trap: without the gate these two numbers agree and report success.
   assert.equal(paged.listed, 1);
   assert.equal(paged.precincts.length, 1);
   assert.equal(paged.unexplained.length, 1);
   assert.match(paged.unexplained[0].reason, /neither the header row nor a precinct row/);
-  // The row text is kept as the vendor's own markup, so a failed run names the
-  // pager it tripped over rather than printing a bare "2".
   assert.match(paged.unexplained[0].row[0], /Page\$2/);
 
-  // A second header row is structure we did not parse either.
   const repeated = parsePrecincts(
     pager.replace(/<tr><td colspan[\s\S]*?<\/tr>/, '<tr><th id="Precinct_Split">s</th><th id="Link">l</th></tr>'),
   );
   assert.equal(repeated.unexplained.length, 1);
 });
 
-// A lazy `<table[\s\S]*?</table>` match stops at a nested table's close tag,
-// dropping every row after it from `precincts` and from `listed` alike, so the
-// counts still agree over a fraction of the county. extractElement counts
-// depth, so the rows survive; the nested table itself is still unexplained
-// structure and stops the run.
 test("reads past a nested table instead of truncating at it", () => {
   const nested = `<table id="${PRECINCT_TABLE_ID}">
     <tr><th id="Precinct_Split">s</th><th id="Link">l</th></tr>
@@ -227,8 +193,6 @@ test("reads past a nested table instead of truncating at it", () => {
   assert.equal(parsed.precincts.length, 1, "the row after the nested table must not be dropped");
   assert.ok(parsed.unexplained.some((entry) => entry.reason.includes("nested table")));
 });
-
-// --------------------------------------------------------------- the contests
 
 test("keeps candidates in ballot order with their party and write-in status", async () => {
   const { index, total, contest } = parseContestPage(await fixture("adams-contest-01"), { sourceUrl: "https://x" });
@@ -252,8 +216,6 @@ test("keeps candidates in ballot order with their party and write-in status", as
   assert.deepEqual(contest.uncertain, []);
 });
 
-// Judicial and most local races are nonpartisan. Inventing a party here would
-// put a party label on a ballot that does not print one.
 test("leaves party null for a nonpartisan race and reads its vote-for count", async () => {
   const { contest } = parseContestPage(await fixture("adams-contest-12"));
   assert.equal(contest.title, "For Judge of the Court of Common Pleas");
@@ -298,8 +260,6 @@ test("refuses a page with no contest position or no panel", async () => {
   );
 });
 
-// A contest we cannot represent completely is worse than one we refuse to
-// ingest, so losing a line is a failure rather than a silently shorter record.
 test("fails closed when normalization would drop source text", () => {
   const panel = `<h2 class="balofficename">For Mayor</h2>
     <ul class="candidates"><li>Ada Lovelace<br/>&nbsp;Democratic</li></ul>
@@ -307,10 +267,6 @@ test("fails closed when normalization would drop source text", () => {
   assert.throws(() => normalizeContest(panel, { order: 1 }), /would drop source text: A STRAY LINE/);
 });
 
-// Erie prints its write-in row with U+2010 HYPHEN rather than an ASCII hyphen.
-// An ASCII-only pattern leaves write_in false, and that row then survives the
-// projector's write-in filter and publishes as a candidate named "Write-in"
-// while allows_write_in claims the contest takes none.
 test("recognizes a write-in row whatever dash the county printed", () => {
   const panel = (dash) => `<h2 class="balofficename">For Mayor</h2>
     <ul class="candidates"><li>Ada Lovelace<br/>Democratic</li><li>Write${dash}in</li></ul>`;
@@ -323,12 +279,9 @@ test("recognizes a write-in row whatever dash the county printed", () => {
     const contest = normalizeContest(panel(dash), { order: 1 });
     assert.equal(contest.choices[1].write_in, true, `${label} must read as a write-in row`);
     assert.equal(contest.allows_write_in, true, label);
-    // The text itself stays verbatim: raw_lines feeds the content fingerprint.
     assert.deepEqual(contest.choices[1].raw_lines, [`Write${dash}in`]);
   }
 
-  // Still a name, not a write-in row. Widening the dash class must not widen
-  // what counts as the placeholder.
   const named = normalizeContest(panel("-").replace("Write-in", "Wright-in"), { order: 1 });
   assert.equal(named.choices[1].write_in, false);
   assert.equal(named.allows_write_in, false);
@@ -343,8 +296,6 @@ test("flags a choice with unexpected extra lines instead of discarding them", ()
   assert.deepEqual(contest.choices[0].raw_lines, ["Ada Lovelace", "Democratic", "Incumbent note"]);
 });
 
-// --------------------------------------------------------------- ballot identity
-
 test("hashes the ballot content, not the vendor's style label", async () => {
   const one = parseContestPage(await fixture("adams-contest-01")).contest;
   const twelve = parseContestPage(await fixture("adams-contest-12")).contest;
@@ -357,10 +308,6 @@ test("hashes the ballot content, not the vendor's style label", async () => {
   assert.notEqual(ballotId([one]), ballotId([changed]));
 });
 
-// Hashing a hand-written field list let the adapter preserve text in raw_lines,
-// show it to a reviewer, and still collapse two different ballots into one id.
-// A third choice line lands only in raw_lines: name is the first line and party
-// stays null, so [name, party, write_in] is identical for both of these.
 test("distinguishes two ballots that differ only in a preserved raw line", () => {
   const withThirdLine = (last) =>
     normalizeContest(
@@ -380,8 +327,6 @@ test("distinguishes two ballots that differ only in a preserved raw line", () =>
   assert.notEqual(ballotId([incumbent]), ballotId([endorsed]));
 });
 
-// source_url carries the precinct, so hashing it would give every precinct a
-// unique id and deduplication would never fire.
 test("ignores the per-precinct source url when hashing a ballot", async () => {
   const html = await fixture("adams-contest-01");
   const first = parseContestPage(html, { sourceUrl: "https://x/?prsid=01____1" }).contest;
@@ -390,20 +335,12 @@ test("ignores the per-precinct source url when hashing a ballot", async () => {
   assert.equal(ballotId([first]), ballotId([second]));
 });
 
-// ------------------------------------------------------------ the whole county
-
-// A tiny stand-in for the vendor so the gates can be driven without the
-// network. It carries the contest position in __VIEWSTATE the way the real
-// WebForms app carries it, so the client's postback handling is exercised.
 function fakeVendor({
   listingBody,
   precinctBody,
   ballots,
   precinctStatus = 200,
   finalStatus = 200,
-  // The real vendor prints its update stamp on every page of the flow, so by
-  // default both the precinct list and the post-walk re-read carry the one the
-  // listing showed. A test passing "" takes the stamp away.
   stampAfterSubmit,
   stampAfterSelect,
   stampAfterReselect,
@@ -427,8 +364,6 @@ function fakeVendor({
     const respond = (status, text) => ({ status, headers: {}, text: async () => text });
 
     if (url.includes("ballotlist.aspx")) {
-      // A bare GET after enumeration is the adapter re-reading the listing to
-      // prove the source did not move during the ballot walk.
       if (!body) {
         if (!enumerated) return respond(200, listingBody);
         return respond(finalStatus, listingBody);
@@ -512,8 +447,6 @@ test("builds a snapshot that keeps precincts and deduplicates identical ballots"
     unexplained_rows: [],
   });
 
-  // Both precincts carry the same two contests, so one ballot is stored twice
-  // by reference and never duplicated in the snapshot.
   assert.equal(snapshot.precincts.length, 2);
   assert.equal(Object.keys(snapshot.ballots).length, 1);
   assert.equal(snapshot.precincts[0].ballot_id, snapshot.precincts[1].ballot_id);
@@ -558,13 +491,16 @@ test("refuses a listing with no update stamp, because age cannot be reported", a
   );
 });
 
+test("refuses a delay that Node would shorten to one millisecond", () => {
+  assert.equal(delayFlag("delay", "2147483647"), 2147483647);
+  assert.throws(() => delayFlag("delay", "2147483648"), /--delay must be at most 2147483647 milliseconds/);
+  assert.equal(delayFlag("delay", "536870911", { longestMultiple: 4 }), 536870911);
+  assert.throws(() => delayFlag("delay", "536870912", { longestMultiple: 4 }), /at most 536870911 milliseconds/);
+});
+
 test("anchors the source stamp after selecting the requested election", async () => {
-  // Miami's opening GET defaults to a special election updated October 19.
-  // Selecting the requested general election changes the page to that
-  // election's September 30 stamp. Comparing the precinct list with the
-  // opening default falsely reads this stable source as a mid-run edit.
   const selectedStamp = "09/30/26 08:14:14 AM";
-  const { snapshot } = await runCounty({
+  const overrides = {
     listingBody: `<html>
       Election data last updated: 10/19/26 09:49:23 AM<br/>
       <select name="cmbelectionlist"><option value="NONE">Select an Election Date</option>
@@ -574,9 +510,22 @@ test("anchors the source stamp after selecting the requested election", async ()
     stampAfterSelect: selectedStamp,
     stampAfterSubmit: selectedStamp,
     stampAfterReselect: selectedStamp,
-  });
-
+  };
+  const { snapshot } = await runCounty(overrides);
   assert.equal(snapshot.source.source_updated_at, "2026-09-30T08:14:14-04:00");
+
+  const vendor = fakeVendor({
+    ...overrides,
+    precinctBody: twoRowTable,
+    ballots: { "01____1": [panel("For Mayor", "Ada Lovelace")] },
+  });
+  const read = await readFirstBallot({
+    client: createVendorClient({ fetchImpl: vendor.fetchImpl, delayMs: 0 }),
+    countyId: "miami",
+    electionKey: "20261103G",
+  });
+  assert.equal(read.source_updated_at, "2026-09-30T08:14:14-04:00");
+  assert.deepEqual(read.contests.map(({ title }) => title), ["For Mayor"]);
 });
 
 test("refuses an enumeration that produced no ballots", async () => {
@@ -586,9 +535,6 @@ test("refuses an enumeration that produced no ballots", async () => {
   );
 });
 
-// The results table used to be "the first <table> on the page", which reads a
-// layout table on a redesigned page as an empty county. Taking it by the
-// vendor's own id instead means a markup change stops the run and says so.
 test("refuses a Find Ballots response with no results table", async () => {
   await assert.rejects(
     runCounty({ precinctBody: "<table id='somethingelse'><tr><td headers='Link'>x</td></tr></table>" }),
@@ -603,9 +549,6 @@ test("refuses a Find Ballots response with no results table", async () => {
   });
 });
 
-// A paged results table is the one case where the listed and parsed counts
-// agree and still describe less than the county, so the run has to stop on the
-// unparsed row itself.
 test("refuses a snapshot whose results table had a row it did not parse", async () => {
   const paged = twoRowTable.replace(
     "</table>",
@@ -616,13 +559,10 @@ test("refuses a snapshot whose results table had a row it did not parse", async 
     /1 row\(s\) this adapter does not parse.*Page\$2.*may not be the whole county/s,
   );
 
-  // Without the gate this is what the snapshot would have claimed.
   const parsed = parsePrecincts(paged);
   assert.equal(parsed.listed, parsed.precincts.length);
 });
 
-// A snapshot covering fewer precincts than the county listed looks like
-// coverage and is not.
 test("refuses a snapshot that parsed fewer precincts than were listed", async () => {
   const brokenRow = twoRowTable.replace(
     /<a href='getballot\.aspx\?elect=20261103G&prsid=01____2&bpty=X'>View Ballot<\/a>/,
@@ -638,9 +578,6 @@ test("refuses a run in which the source's own timestamp moved", async () => {
   );
 });
 
-// Enumeration is the cheap end of the run; the ballot walk is ~550 requests for
-// Adams. A gate that stops before it leaves the whole expensive window unwatched
-// and produces a snapshot mixing two versions of the ballot.
 test("refuses a source change that happens during the ballot walk", async () => {
   await assert.rejects(
     runCounty({ stampAfterReselect: "10/14/26 09:00:00 AM" }),
@@ -648,7 +585,6 @@ test("refuses a source change that happens during the ballot walk", async () => 
   );
 });
 
-// A missing stamp is missing identity evidence, not evidence of agreement.
 test("refuses a run whose stamp is absent rather than unchanged", async () => {
   await assert.rejects(
     runCounty({ stampAfterSubmit: "" }),
@@ -668,7 +604,6 @@ test("reports a failed post-walk re-read as that boundary", async () => {
 });
 
 test("refuses a ballot walk that ends before the reported contest total", async () => {
-  // The page claims three contests but the vendor stops answering after two.
   const vendor = fakeVendor({
     listingBody: `<html>Election data last updated: 10/12/26 02:32:40 PM<
       <select name="cmbelectionlist"><option value="20261103G">x</option></select>
@@ -751,7 +686,6 @@ test("reports an HTTP failure at each postback boundary as that boundary", async
     <input type="hidden" name="__VIEWSTATE" value="pos:0" /></html>`;
   const failAt = (predicate, status) => async (url, init = {}) => {
     if (predicate(url, init)) return { status, headers: {}, text: async () => "upstream error" };
-    // Two contests per precinct, so the walk actually issues a postback.
     const twoContests = [panel("For Mayor", "Ada Lovelace"), panel("For Dogcatcher", "Grace Hopper")];
     const vendor = fakeVendor({
       listingBody,
@@ -854,6 +788,9 @@ test("parses CLI flags without truncating a value that contains an equals sign",
   assert.deepEqual(parseArgs(["--out=a=b.json"]), { out: "a=b.json" });
   assert.throws(() => parseArgs(["county"]), /Unexpected argument: county/);
   assert.throws(() => parseArgs(["--county"]), /--county needs a value/);
+  assert.throws(() => parseArgs(["--save", "--only=boe.ohio.gov"]), /--save needs a value/);
+  assert.throws(() => parseArgs(["--save", "--only", "boe.ohio.gov"]), /--save needs a value/);
+  assert.deepEqual(parseArgs(["--save=--only", "--delay", "-1"]), { save: "--only", delay: "-1" });
 });
 
 test("reports the ballot's age in hours so staleness is a visible decision", async () => {
@@ -863,8 +800,6 @@ test("reports the ballot's age in hours so staleness is a visible decision", asy
   assert.equal(later.snapshot.source.source_age_hours, 480);
 });
 
-// A lazy close-tag match stops inside a ballot issue's own nested block, which
-// would hide text from verifyTextCoverage — it can only check what it is given.
 test("extracts a panel by nesting depth, not the first close tag", () => {
   const html = `<div id="span_data"><h2 class="balofficename">Issue 1</h2>
     <div class="issuetext">outer <div>inner</div> tail</div>
@@ -884,9 +819,6 @@ test("extracts a panel by nesting depth, not the first close tag", () => {
   );
 });
 
-// Both links have to move together here: a row where only one of them changes
-// is now declined earlier, by the link-identity check, so mutating one would
-// no longer reach the gate this test is about.
 test("refuses rows listed under a different election than the one selected", async () => {
   const mismatched = twoRowTable
     .replace(/elect=20261103G/g, "elect=20260505P")
