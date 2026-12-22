@@ -566,6 +566,7 @@ function showFailure(error) {
   results.hidden = true;
   dateCard.hidden = true;
   heroElectionDate.textContent = "Election date unavailable";
+  coverageSummary.textContent = "Coverage is unavailable right now.";
   dataStatus.hidden = false;
   dataStatus.textContent = "Election data could not be loaded. Please try again later.";
   console.error(error);

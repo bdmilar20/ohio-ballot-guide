@@ -325,6 +325,7 @@ async function serveChanged(page, file, change) {
 async function expectUnavailable(page) {
   await expect(page.locator("#data-status")).toHaveText("Election data could not be loaded. Please try again later.");
   await expect(page.locator("#hero-election-date")).toHaveText("Election date unavailable");
+  await expect(page.locator("#coverage-summary")).toHaveText("Coverage is unavailable right now.");
   await expect(page.locator("#date-card")).toBeHidden();
   await expect(page.locator("#location-form button[type='submit']")).toBeDisabled();
   await expect(page.locator("[data-location]:enabled")).toHaveCount(0);
