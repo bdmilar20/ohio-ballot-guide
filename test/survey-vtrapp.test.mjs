@@ -48,7 +48,7 @@ globalThis.fetch = async (url) => {
   return path;
 }
 
-function runSurveyCli({ preload, requestLog, mode, out, partial, counties }) {
+function runSurveyCli({ preload, requestLog, mode, out, partial, counties, delay = "0" }) {
   return spawnSync(
     process.execPath,
     [
@@ -65,8 +65,7 @@ function runSurveyCli({ preload, requestLog, mode, out, partial, counties }) {
       "none",
       "--partial",
       partial,
-      "--delay",
-      "0",
+      `--delay=${delay}`,
     ],
     {
       cwd: projectRoot,
@@ -376,6 +375,27 @@ test("a partial journal refuses wrong-election, duplicate, transport, truncated,
       `${JSON.stringify({ ...entry, county: "allen", observed_at: "2026-10-22T12:59:59.999Z" })}\n`,
   );
   await assert.rejects(() => readPartial(path, "20261103G"), /not in chronological order/);
+});
+
+test("the CLI refuses an over-long delay before any vendor request", async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), "obg-survey-delay-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const requestLog = join(directory, "requests.log");
+  await writeFile(requestLog, "");
+
+  const run = runSurveyCli({
+    preload: await writeFetchStub(directory),
+    requestLog,
+    mode: "not-a-customer",
+    out: join(directory, "coverage.json"),
+    partial: join(directory, "journal.ndjson"),
+    counties: ["adams"],
+    delay: "2147483648",
+  });
+
+  assert.equal(await readFile(requestLog, "utf8"), "");
+  assert.equal(run.status, 1);
+  assert.match(run.stderr, /--delay must be at most 2147483647 milliseconds/);
 });
 
 test("the CLI journals only durable county responses", async (t) => {

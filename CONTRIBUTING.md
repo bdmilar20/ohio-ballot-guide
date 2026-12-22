@@ -287,7 +287,8 @@ npm run survey:contests -- --election 20261103G --partial .cache/contests-2026-1
 ```
 
 If it stops, repeat the same command to continue; counties that failed are read
-again. Delete the journal once the run succeeds. **Never reuse a finished
+again. The command can exit successfully with county failures, so delete the
+journal only after a run that reports zero county failures. **Never reuse a finished
 journal**: the survey would skip every county in it and publish the old
 classifications under today's date and the current issue text.
 

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -973,4 +974,71 @@ test("validator rejects a survey whose local office titles do not account for it
 
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /but its titles account for/);
+});
+
+test("a contest pointing at a built-in object property is not an office", async (t) => {
+  const result = await validateFixture(t, {
+    elections: (data) => {
+      data.elections[0].statewide_races[0].office_id = "constructor";
+    },
+  });
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /references unknown office constructor/);
+});
+
+const SHARED_RULES = [
+  ["Columbus without Delaware", "locations", ({ places }) => {
+    places.columbus.county_ids = places.columbus.county_ids.filter((id) => id !== "delaware");
+  }, /place columbus county count disagrees/],
+  ["ZIP 43016 without Delaware", "locations", ({ zips }) => {
+    zips["43016"].county_ids = zips["43016"].county_ids.filter((id) => id !== "delaware");
+  }, /ZIP 43016 county count disagrees/],
+  ["a missing county count even without the metadata flag", "locations", ({ meta, places }) => {
+    delete meta.county_counts_recorded;
+    delete places.columbus.county_count;
+  }, /place columbus county count disagrees/],
+  ["an array of places", "locations", (body) => {
+    body.places = [body.places.columbus];
+    body.meta.counts.places = 1;
+  }, /places must be an object/],
+  ["an array of election counties", "elections", (body) => (body.elections[0].counties = []), /counties must be an object/],
+  ["a levy missing the opposing choice", "elections", (body) => {
+    body.elections[0].counties.adams.issues[0].choices.pop();
+  }, /at least two distinct choices/],
+  ["a levy repeating the same choice", "elections", (body) => {
+    const { choices } = body.elections[0].counties.adams.issues[0];
+    choices[1] = choices[0];
+  }, /at least two distinct choices/],
+  ["statewide choices differing only by whitespace", "elections", (body) => {
+    body.elections[0].issues[0].choices = ["Yes", " Yes "];
+  }, /at least two distinct choices/],
+  ["a projected issue with only a summary", "elections", (body) => {
+    const issue = body.elections[0].counties.adams.issues[0];
+    issue.summary = "Proposed additional tax levy for Adams County Children Services.";
+    delete issue.ballot_text;
+  }, /needs exact ballot text for common projection/],
+  ["a recorded county count that disagrees", "locations", (body) => (body.zips["43016"].county_count = 4), /county count disagrees/],
+  ["projection details without a method", "elections", (body) => delete body.elections[0].counties.adams.coverage.method, /without a projection method/],
+  ["a blank candidate name", "elections", (body) => (body.elections[0].statewide_races[0].candidates[0].name = " "), /incomplete candidate/],
+  ["a blank office summary", "offices", (body) => (Object.values(body.offices)[0].summary = "  "), /needs a summary/],
+];
+
+for (const [label, file, change, message] of SHARED_RULES) {
+  test(`the validator refuses ${label}`, async (t) => {
+    const result = await validateFixture(t, { [file]: change });
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, message);
+  });
+}
+
+test("the counties listed for each location change only on purpose", async () => {
+  const locations = await readData("locations.json");
+  const fingerprint = (kind) => {
+    const rows = Object.entries(locations[kind]).map(([name, { county_ids }]) => `${name}:${[...county_ids].sort()}`);
+    return createHash("sha256").update(rows.sort().join("\n")).digest("hex");
+  };
+  assert.deepEqual([fingerprint("zips"), fingerprint("places")], [
+    "a2d82720a931b8fa4c9ce71d95654acfd4baabe956bfb7bf68b4e7a78f5f3445",
+    "a2281e06c5f703b5aa09286616d486624019ff2334b5b684654cce6880d797bb",
+  ]);
 });
