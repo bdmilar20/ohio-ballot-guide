@@ -15,11 +15,11 @@ MAX_BLOCKS = 3
 
 
 def git(cwd, *args):
-    return subprocess.check_output(["git", "--no-optional-locks", "-C", str(cwd), *args], text=True).removesuffix("\n")
+    return os.fsdecode(subprocess.check_output(["git", "--no-optional-locks", "-C", str(cwd), *args]))
 
 
 def absolute(cwd, *args):
-    return git(cwd, "rev-parse", "--path-format=absolute", *args)
+    return git(cwd, "rev-parse", "--path-format=absolute", *args).removesuffix("\n")
 
 
 def repo_root(cwd):
@@ -49,7 +49,15 @@ def load(file):
     try:
         return json.loads(file.read_text())
     except (OSError, ValueError):
-        return {}
+        return None
+
+
+def previous(file):
+    if not file.exists():
+        return {"failed": None, "blocks": 0}
+    state = load(file)
+    valid = isinstance(state, dict) and "failed" in state and type(state.get("blocks")) is int
+    return state if valid else None
 
 
 def save(file, state):
@@ -98,16 +106,17 @@ def main(commands, cwd, session, continuing):
     current = fingerprint(root, commands)
     if load(passes) == {"passed": current}:
         return 0
-    state = load(failures) if continuing else {}
-    if state.get("failed") == current:
+    state = previous(failures) if continuing else {"failed": None, "blocks": 0}
+    if state and state["failed"] == current:
         return block("", True)
     failure = next(filter(None, (run(command, root) for command in commands)), None)
     if failure is None:
         save(passes, {"passed": current})
         return 0
-    blocks = state.get("blocks", 0)
-    saved = save(failures, {"failed": current, "blocks": blocks + 1})
-    return block(failure, continuing and (blocks >= MAX_BLOCKS or not saved))
+    if state is None or state["blocks"] >= MAX_BLOCKS:
+        return block(failure, True)
+    saved = save(failures, {"failed": current, "blocks": state["blocks"] + 1})
+    return block(failure, continuing and not saved)
 
 
 if __name__ == "__main__":

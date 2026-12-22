@@ -24,7 +24,10 @@ class GitCheck(unittest.TestCase):
             "env -u HOME git push -f", "git push 2>&1 --mirror", "git push &>log -f", "{ git push -f; }",
             "while true; do git push -f; done", "! git push -f", "xargs -n 1 git push -f",
             "git -c remote.origin.mirror=true push origin", "git -c remote.origin.push=+main push",
-            "git --config-env=remote.origin.mirror=X push",
+            "git --config-env=remote.origin.mirror=X push", "git --config-env remote.origin.push=X push",
+            "git -c remote.origin.mirror push", "git reset --hard>/dev/null", "git &>log push --mirror",
+            "git push 2>/dev/null --mirror", "git push >log -f", "true;>log git push -f", "sudo -u git git push --mirror",
+            "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=remote.origin.mirror GIT_CONFIG_VALUE_0=true git push origin",
         ):
             self.assertEqual(self.status(command), 2, command)
 
@@ -35,6 +38,8 @@ class GitCheck(unittest.TestCase):
             "echo 'git push -f'", "git push origin main | grep -f x", "git log --format=+%h", "ls -f; git status",
             "git push -ofoo origin main", "git push -o ci.skip origin main", "git push origin main 2>&1 | tail -1",
             "git -c user.name=x push", "git -c remote.origin.mirror=true fetch", "echo if git push -f",
+            "git -c remote.origin.mirror=false push origin main", "git -c remote.origin.push=main push origin",
+            "git push origin main > -f", "git push origin main 2>&1 >log",
         ):
             self.assertEqual(self.status(command), 0, command)
 
@@ -80,6 +85,22 @@ class StopCheck(unittest.TestCase):
         self.stop()
         draft.write_text("two")
         self.assertEqual([self.stop(), self.runs()], [0, 2])
+
+    def test_a_name_with_a_carriage_return_is_tracked(self):
+        draft = self.root / "a\rb.js"
+        draft.write_text("one")
+        self.stop()
+        draft.write_text("two")
+        self.assertEqual([self.stop(), self.runs()], [0, 2])
+
+    def test_damaged_state_does_not_block_forever(self):
+        self.file.write_text("bad 0")
+        self.assertEqual(self.stop(), 2)
+        [state] = (self.root / ".git").glob("stop-check-*.json")
+        for version, damage in enumerate(("[]", "", '{"failed": "x"}', '{"failed": "x", "blocks": "2"}')):
+            state.write_text(damage)
+            self.file.write_text(f"bad again {version}")
+            self.assertEqual(self.stop(True), 0, damage)
 
     def test_writes_nothing_to_the_git_store(self):
         before = self.git("count-objects")
