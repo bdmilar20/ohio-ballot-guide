@@ -5,6 +5,8 @@
 // new year. See docs/ELECTION_DATES.md.
 import { writeFile } from "node:fs/promises";
 
+import { parseArgs } from "./ingest/vtrapp.mjs";
+
 const DAY_MS = 86_400_000;
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -180,20 +182,6 @@ export function buildOhioElectionSchedule(year, options = {}) {
     },
     elections: [...OHIO_SCHEDULE_RULES].map((rule) => scheduleFields(year, rule, options)),
   };
-}
-
-function parseArgs(argv) {
-  const options = {};
-  for (let index = 0; index < argv.length; index += 1) {
-    const argument = argv[index];
-    const [flag, inlineValue] = argument.split("=", 2);
-    if (!flag.startsWith("--")) throw new Error(`Unexpected argument: ${argument}`);
-    const name = flag.slice(2);
-    const value = inlineValue ?? argv[++index];
-    if (value === undefined) throw new Error(`${flag} needs a value`);
-    options[name] = value;
-  }
-  return options;
 }
 
 if (process.argv[1] && import.meta.url === new URL(`file://${process.argv[1]}`).href) {

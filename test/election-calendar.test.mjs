@@ -1,5 +1,10 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 
 import {
   buildOhioElectionSchedule,
@@ -58,4 +63,16 @@ test("rolls registration through recurring and one-off office closures", () => {
     registrationDeadline("2027-05-04", { additionalClosedDates: ["2027-04-05"] }),
     "2027-04-06",
   );
+});
+
+test("the generator writes to an output path that contains an equals sign", async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), "obg-schedule-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const out = join(directory, "year=2027.json");
+  const script = fileURLToPath(new URL("../scripts/build-election-schedule.mjs", import.meta.url));
+
+  const run = spawnSync(process.execPath, [script, "--year=2027", `--out=${out}`], { encoding: "utf8" });
+
+  assert.equal(run.status, 0, run.stderr);
+  assert.deepEqual(JSON.parse(await readFile(out, "utf8")), buildOhioElectionSchedule(2027));
 });

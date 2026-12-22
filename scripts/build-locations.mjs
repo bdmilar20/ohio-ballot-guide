@@ -12,11 +12,12 @@ import { readFile, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 
 import { normalizeQuery } from "../src/lookup.mjs";
+import { parseArgs } from "./ingest/vtrapp.mjs";
 
 const STATE_FIPS = "39";
 const STATE_USPS = "OH";
 
-export const SOURCES = {
+const SOURCES = {
   zcta: {
     id: "census-zcta-county-2020",
     name: "Census Bureau 2020 ZCTA-to-county relationship file",
@@ -36,18 +37,6 @@ export const SOURCES = {
     provides: "place names, and ZIP codes that have no ZCTA",
   },
 };
-
-function parseArgs(argv) {
-  const args = {};
-  for (let index = 0; index < argv.length; index += 2) {
-    const flag = argv[index];
-    if (!flag.startsWith("--")) throw new Error(`Unexpected argument: ${flag}`);
-    const value = argv[index + 1];
-    if (value === undefined) throw new Error(`${flag} needs a value`);
-    args[flag.slice(2)] = value;
-  }
-  return args;
-}
 
 export function countySlug(namelsad) {
   return namelsad
