@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -236,4 +237,16 @@ test("finds Chrome by executable access, not by list order", async () => {
   assert.equal(await findChrome([]), null);
   // A directory is not an executable file, even though it exists.
   assert.equal(await findChrome(["/tmp", "/bin/sh"]), "/bin/sh");
+});
+
+test("refuses a pause it cannot read instead of dropping the pacing", () => {
+  for (const flag of ["--delay", "--slow-delay"]) {
+    const run = spawnSync(
+      process.execPath,
+      [join(projectRoot, "scripts", "check-links.mjs"), "--only=no-cited-url-matches-this", flag, "fast"],
+      { encoding: "utf8" },
+    );
+    assert.equal(run.status, 1);
+    assert.match(run.stderr, new RegExp(`${flag} must be a nonnegative number of milliseconds`));
+  }
 });

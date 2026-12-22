@@ -8,6 +8,8 @@ import { access, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/p
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { parseArgs } from "./ingest/vtrapp.mjs";
+
 const CHROME_CANDIDATES = [
   process.env.CHROME_PATH,
   "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
@@ -177,7 +179,7 @@ export async function findChrome(candidates = CHROME_CANDIDATES) {
       // X_OK on a directory only means "searchable", so it passes for /tmp.
       if ((await stat(candidate)).isFile()) return candidate;
     } catch {
-      // Not installed here; try the next one.
+      continue;
     }
   }
   return null;
@@ -268,7 +270,6 @@ async function connect(port) {
 
 function probeOnce(client, url) {
   return new Promise((resolve) => {
-    const redirects = [];
     let documentRequestId = null;
     let response = null;
     let failure = null;
@@ -276,7 +277,7 @@ function probeOnce(client, url) {
     const finish = () => {
       clearTimeout(timer);
       client.listeners.delete(listener);
-      resolve({ response, redirects, failure });
+      resolve({ response, failure });
     };
 
     const listener = (message) => {
@@ -284,9 +285,6 @@ function probeOnce(client, url) {
       if (method === "Network.requestWillBeSent" && params.type === "Document") {
         if (documentRequestId === null || documentRequestId === params.requestId) {
           documentRequestId = params.requestId;
-          if (params.redirectResponse) {
-            redirects.push({ from: params.redirectResponse.url, status: params.redirectResponse.status });
-          }
         }
       }
       if (method === "Network.responseReceived" && params.requestId === documentRequestId) {
@@ -418,15 +416,18 @@ function describeResult(result, controlProbe) {
     .join("  ");
 }
 
-export async function main(argv = process.argv.slice(2)) {
-  const flag = (name, fallback) => {
-    const match = argv.find((arg) => arg.startsWith(`--${name}=`));
-    return match ? match.slice(name.length + 3) : fallback;
-  };
-  const delayMs = Number(flag("delay", 1200));
-  const slowDelayMs = Number(flag("slow-delay", 2500));
-  const only = flag("only", null);
-  const saveDir = flag("save", null);
+function pacing(flag, value) {
+  const milliseconds = Number(value);
+  if (!Number.isFinite(milliseconds) || milliseconds < 0) {
+    throw new Error(`--${flag} must be a nonnegative number of milliseconds, not ${JSON.stringify(value)}`);
+  }
+  return milliseconds;
+}
+
+async function main(argv) {
+  const { delay = 1200, "slow-delay": slowDelay = 2500, only, save: saveDir } = parseArgs(argv);
+  const delayMs = pacing("delay", delay);
+  const slowDelayMs = pacing("slow-delay", slowDelay);
 
   const root = new URL("..", import.meta.url);
   const read = async (name) => JSON.parse(await readFile(new URL(`data/${name}`, root), "utf8"));
@@ -529,8 +530,7 @@ export async function main(argv = process.argv.slice(2)) {
       mimeType: attempt.response?.mimeType ?? null,
       length: attempt.response?.length ?? null,
       finalUrl: attempt.response?.url !== url ? (attempt.response?.url ?? null) : null,
-      redirects: attempt.redirects,
-      control: { url: control, status: controlStatus, byStatus, byMime, byPage },
+      control: { status: controlStatus, byMime, byPage },
       title: attempt.title,
       failure: attempt.failure,
       saved: null,
@@ -581,5 +581,5 @@ export async function main(argv = process.argv.slice(2)) {
 
 // Importing this file for its helpers must not drive a browser.
 if (process.argv[1] && import.meta.url === new URL(`file://${process.argv[1]}`).href) {
-  process.exit(await main());
+  process.exit(await main(process.argv.slice(2)));
 }
