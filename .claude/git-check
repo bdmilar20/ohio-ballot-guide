@@ -1,0 +1,95 @@
+#!/usr/bin/env python3
+import json
+import os
+import re
+import shlex
+import sys
+
+SEPARATORS = ";&|()\n"
+WRAPPERS = {"sudo", "env", "command", "exec", "time", "nohup", "xargs"}
+SHELLS = {"bash", "sh", "zsh"}
+VALUED = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env"}
+
+
+def words(text):
+    lexer = shlex.shlex(text, posix=True, punctuation_chars=SEPARATORS)
+    lexer.whitespace = " \t\r"
+    lexer.whitespace_split = True
+    lexer.commenters = ""
+    return list(lexer)
+
+
+def tokens(text):
+    try:
+        return words(text)
+    except ValueError:
+        found = []
+        for line in text.splitlines():
+            try:
+                found += words(line)
+            except ValueError:
+                found += line.split()
+            found.append("\n")
+        return found
+
+
+def commands(text):
+    current = []
+    for token in tokens(text.replace("\\\n", " ")):
+        if token and set(token) <= set(SEPARATORS):
+            yield current
+            current = []
+        else:
+            current.append(token)
+    yield current
+
+
+def program(command):
+    for index, word in enumerate(command):
+        if not re.match(r"\w+=", word) and word not in WRAPPERS:
+            return os.path.basename(word), command[index + 1:]
+    return "", []
+
+
+def short(word, letter):
+    return bool(re.fullmatch(r"-[A-Za-z]+", word)) and letter in word
+
+
+def abbreviates(word, option):
+    return len(word) > 3 and option.startswith(word)
+
+
+def refusal(args):
+    while args and args[0].startswith("-"):
+        args = args[2 if args[0] in VALUED else 1:]
+    name, options = (args[0], args[1:]) if args else ("", [])
+    if name == "reset" and any(abbreviates(word, "--hard") for word in options):
+        return "git reset --hard throws away work"
+    if name == "push" and any(
+        short(word, "f")
+        or word.startswith(("+", "--force"))
+        or abbreviates(word, "--force")
+        or abbreviates(word, "--mirror")
+        for word in options
+    ):
+        return "a forced or mirrored push overwrites shared history"
+    return None
+
+
+def check(text):
+    for command in commands(text):
+        name, args = program(command)
+        found = refusal(args) if name == "git" else None
+        if name in SHELLS:
+            scripts = [after for word, after in zip(args, args[1:]) if short(word, "c")]
+            found = next(filter(None, map(check, scripts)), None)
+        if found:
+            return found
+    return None
+
+
+if __name__ == "__main__":
+    reason = check(json.load(sys.stdin).get("tool_input", {}).get("command", ""))
+    if reason:
+        print(f"Blocked: {reason}.", file=sys.stderr)
+        sys.exit(2)

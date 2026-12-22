@@ -3,7 +3,6 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import shutil
 import signal
 import subprocess
 import sys
@@ -15,8 +14,8 @@ DEADLINE = time.monotonic() + 570
 MAX_BLOCKS = 3
 
 
-def git(cwd, *args, env=None):
-    return subprocess.check_output(["git", "-C", str(cwd), *args], env=env, text=True).strip()
+def git(cwd, *args):
+    return subprocess.check_output(["git", "--no-optional-locks", "-C", str(cwd), *args], text=True).strip()
 
 
 def absolute(cwd, *args):
@@ -32,26 +31,33 @@ def repo_root(cwd):
     return HOME_REPO
 
 
-def tracked_tree(root):
-    with tempfile.TemporaryDirectory() as folder:
-        index = Path(folder) / "index"
-        real = Path(absolute(root, "--git-path", "index"))
-        if real.exists():
-            shutil.copy2(real, index)
-        env = {**os.environ, "GIT_INDEX_FILE": str(index)}
-        git(root, "add", "-u", env=env)
-        return git(root, "write-tree", env=env)
-
-
-def untracked(root):
-    names = git(root, "ls-files", "-z", "--others", "--exclude-standard").split("\0")
-    stats = [(name, os.lstat(root / name)) for name in names if name]
-    return [(name, stat.st_size, stat.st_mtime_ns) for name, stat in stats]
+def content(path):
+    if path.is_symlink():
+        return os.readlink(path)
+    if not path.is_file() or path.name.startswith(".env"):
+        return None
+    return [path.stat().st_mode & 0o111, hashlib.sha256(path.read_bytes()).hexdigest()]
 
 
 def fingerprint(root, commands):
-    seen = [tracked_tree(root), untracked(root), commands]
-    return hashlib.sha256(json.dumps(seen).encode()).hexdigest()
+    names = git(root, "ls-files", "-z", "--cached", "--others", "--exclude-standard").split("\0")
+    files = [(name, content(root / name)) for name in sorted(set(names)) if name]
+    return hashlib.sha256(json.dumps([files, commands]).encode()).hexdigest()
+
+
+def load(file):
+    try:
+        return json.loads(file.read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def save(file, state):
+    try:
+        file.write_text(json.dumps(state))
+        return True
+    except OSError:
+        return False
 
 
 def run(command, root):
@@ -73,40 +79,39 @@ def run(command, root):
         if not status:
             return None
         log.seek(max(0, log.seek(0, os.SEEK_END) - 6000))
-        return log.read().decode(errors="replace") + note
+        return f"{log.read().decode(errors='replace')}{note}\nFailed: {command}"
 
 
-def main():
-    event = json.load(sys.stdin)
-    commands = sys.argv[1:]
-    root = repo_root(event.get("cwd") or HOME_REPO)
-    state_file = Path(absolute(root, "--git-path", "stop-check.json"))
-    try:
-        state = json.loads(state_file.read_text())
-    except (OSError, ValueError):
-        state = {}
+def block(reason, last):
+    if last:
+        print(json.dumps({"systemMessage": "Checks still fail. Stopping without a pass."}))
+        return 0
+    print(f"{reason}\nFix the cause before finishing.", file=sys.stderr)
+    return 2
+
+
+def main(commands, cwd, continuing):
+    root = repo_root(cwd)
+    file = Path(absolute(root, "--git-path", "stop-check.json"))
+    state = load(file)
     current = fingerprint(root, commands)
     if state.get("passed") == current:
         return 0
-    continuing = event.get("stop_hook_active")
-    blocks = state.get("blocks", 0) if continuing else 0
-    if continuing and (state.get("failed") == current or blocks >= MAX_BLOCKS):
-        print(json.dumps({"systemMessage": "Checks still fail. Stopping without a pass."}))
+    if continuing and state.get("failed") == current:
+        return block("", True)
+    failure = next(filter(None, (run(command, root) for command in commands)), None)
+    if failure is None:
+        save(file, {"passed": current})
         return 0
-    for command in commands:
-        output = run(command, root)
-        if output is not None:
-            state.update(failed=current, blocks=blocks + 1)
-            state_file.write_text(json.dumps(state))
-            print(f"{output}\nFailed: {command}\nFix the cause before finishing.", file=sys.stderr)
-            return 2
-    state_file.write_text(json.dumps({"passed": current}))
-    return 0
+    blocks = state.get("blocks", 0) if continuing else 0
+    saved = save(file, {"failed": current, "blocks": blocks + 1})
+    return block(failure, continuing and (blocks >= MAX_BLOCKS or not saved))
 
 
 if __name__ == "__main__":
+    event = json.load(sys.stdin)
+    again = event.get("stop_hook_active", False)
     try:
-        sys.exit(main())
+        sys.exit(main(sys.argv[1:], event.get("cwd") or HOME_REPO, again))
     except (OSError, ValueError, subprocess.SubprocessError) as error:
-        print(error, file=sys.stderr)
-        sys.exit(2)
+        sys.exit(block(error, again))
