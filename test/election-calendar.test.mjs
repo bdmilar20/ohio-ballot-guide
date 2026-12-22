@@ -65,6 +65,19 @@ test("rolls registration through recurring and one-off office closures", () => {
   );
 });
 
+test("a fixed holiday on a Saturday does not close the Friday before it", () => {
+  for (const [fridayBefore, electionDate] of [
+    ["2027-12-31", "2028-01-30"],
+    ["2027-06-18", "2027-07-18"],
+    ["2026-07-03", "2026-08-02"],
+    ["2028-11-10", "2028-12-10"],
+    ["2027-12-24", "2028-01-23"],
+  ]) {
+    assert.equal(new Date(`${fridayBefore}T00:00:00Z`).getUTCDay(), 5);
+    assert.equal(registrationDeadline(electionDate), fridayBefore);
+  }
+});
+
 test("the generator writes to an output path that contains an equals sign", async (t) => {
   const directory = await mkdtemp(join(tmpdir(), "obg-schedule-"));
   t.after(() => rm(directory, { recursive: true, force: true }));

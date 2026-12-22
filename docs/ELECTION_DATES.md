@@ -78,6 +78,15 @@ Oct. 04* Deadline for voter registration for Nov. 2 general election
          (30 days before general election) R.C. 3503.19
 ```
 
+### A Saturday holiday has no Friday observance
+
+ORC 1.14 makes the following Monday a legal holiday when a fixed-date holiday
+falls on a Sunday. It does **not** create a Friday observance when one falls on
+a Saturday. Do not add the federal Friday rule to
+`scripts/build-election-schedule.mjs`: it would treat an open business day as
+closed and print a registration deadline later than the statute allows.
+`test/election-calendar.test.mjs` fails if such a rule is added.
+
 ## `official_info_url` and the year-stamped calendar
 
 Each election's `official_info_url` is the link behind "Vote on", "Vote early"
