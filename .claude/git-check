@@ -6,9 +6,13 @@ import shlex
 import sys
 
 SEPARATORS = ";&|()\n"
+KEYWORDS = {"if", "then", "elif", "else", "while", "until", "do", "!", "{"}
 WRAPPERS = {"sudo", "env", "command", "exec", "time", "nohup", "xargs"}
 SHELLS = {"bash", "sh", "zsh"}
 VALUED = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env"}
+REDIRECT = re.compile(r"\d*[<>]&[\d-]?|&>")
+REMOTE_SETTING = re.compile(r"remote\..+\.(mirror|push)", re.IGNORECASE)
+FORCED = "a forced or mirrored push overwrites shared history"
 
 
 def words(text):
@@ -35,7 +39,7 @@ def tokens(text):
 
 def commands(text):
     current = []
-    for token in tokens(text.replace("\\\n", " ")):
+    for token in tokens(REDIRECT.sub(" ", text.replace("\\\n", " "))):
         if token and set(token) <= set(SEPARATORS):
             yield current
             current = []
@@ -45,14 +49,21 @@ def commands(text):
 
 
 def program(command):
+    wrapped = False
     for index, word in enumerate(command):
-        if not re.match(r"\w+=", word) and word not in WRAPPERS:
-            return os.path.basename(word), command[index + 1:]
+        name = os.path.basename(word)
+        if name in WRAPPERS:
+            wrapped = True
+        elif name == "git" or name in SHELLS or not (wrapped or word in KEYWORDS or re.match(r"\w+=", word)):
+            return name, command[index + 1:]
     return "", []
 
 
-def short(word, letter):
-    return bool(re.fullmatch(r"-[A-Za-z]+", word)) and letter in word
+def short(word, letter, valued=""):
+    if not re.match(r"-[^-]", word):
+        return False
+    flags = word[1:].split(valued)[0] if valued else word[1:]
+    return letter in flags
 
 
 def abbreviates(word, option):
@@ -60,19 +71,24 @@ def abbreviates(word, option):
 
 
 def refusal(args):
+    settings = []
     while args and args[0].startswith("-"):
-        args = args[2 if args[0] in VALUED else 1:]
+        size = 2 if args[0] in VALUED else 1
+        settings += args[:size]
+        args = args[size:]
     name, options = (args[0], args[1:]) if args else ("", [])
     if name == "reset" and any(abbreviates(word, "--hard") for word in options):
         return "git reset --hard throws away work"
+    if name == "push" and any(map(REMOTE_SETTING.search, settings)):
+        return FORCED
     if name == "push" and any(
-        short(word, "f")
+        short(word, "f", valued="o")
         or word.startswith(("+", "--force"))
         or abbreviates(word, "--force")
         or abbreviates(word, "--mirror")
         for word in options
     ):
-        return "a forced or mirrored push overwrites shared history"
+        return FORCED
     return None
 
 

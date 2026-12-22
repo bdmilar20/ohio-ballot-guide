@@ -20,6 +20,11 @@ class GitCheck(unittest.TestCase):
             "git push --mirror", "git -c a.b=c push --forc", "GIT_TRACE=1 git push \\\n  --force", "echo hi\ngit push -f",
             "bash -c 'git push -f'", 'sh -lc "cd x; git reset --hard"', "(git push -f)", "/usr/bin/git push -f",
             "echo it's fine\ngit push --force", "true|git push -f", "sudo git push -f",
+            "git push -4f origin main", "if true; then git reset -q --hard; fi", "env -i git push --mirror",
+            "env -u HOME git push -f", "git push 2>&1 --mirror", "git push &>log -f", "{ git push -f; }",
+            "while true; do git push -f; done", "! git push -f", "xargs -n 1 git push -f",
+            "git -c remote.origin.mirror=true push origin", "git -c remote.origin.push=+main push",
+            "git --config-env=remote.origin.mirror=X push",
         ):
             self.assertEqual(self.status(command), 2, command)
 
@@ -28,6 +33,8 @@ class GitCheck(unittest.TestCase):
             "git push", "git push -u origin feature-f", "git reset --soft HEAD~1", "git reset -q HEAD file",
             "grep -f names.txt x && git push origin main", "git commit -m 'stop git push --force'",
             "echo 'git push -f'", "git push origin main | grep -f x", "git log --format=+%h", "ls -f; git status",
+            "git push -ofoo origin main", "git push -o ci.skip origin main", "git push origin main 2>&1 | tail -1",
+            "git -c user.name=x push", "git -c remote.origin.mirror=true fetch", "echo if git push -f",
         ):
             self.assertEqual(self.status(command), 0, command)
 
@@ -50,8 +57,8 @@ class StopCheck(unittest.TestCase):
     def git(self, *args):
         return subprocess.run(["git", *args], cwd=self.root, check=True, capture_output=True, text=True).stdout
 
-    def stop(self, again=False):
-        event = json.dumps({"cwd": str(self.root), "stop_hook_active": again})
+    def stop(self, again=False, session="one"):
+        event = json.dumps({"cwd": str(self.root), "session_id": session, "stop_hook_active": again})
         command = f"echo run >> '{self.log}'; grep -q good work.txt"
         return subprocess.run([self.hook, command], input=event, text=True, capture_output=True, cwd=self.root).returncode
 
@@ -65,6 +72,13 @@ class StopCheck(unittest.TestCase):
         times = draft.stat()
         draft.write_text("bbbb")
         os.utime(draft, ns=(times.st_atime_ns, times.st_mtime_ns))
+        self.assertEqual([self.stop(), self.runs()], [0, 2])
+
+    def test_a_name_that_starts_with_a_space_is_tracked(self):
+        draft = self.root / " draft.js"
+        draft.write_text("one")
+        self.stop()
+        draft.write_text("two")
         self.assertEqual([self.stop(), self.runs()], [0, 2])
 
     def test_writes_nothing_to_the_git_store(self):
@@ -85,12 +99,28 @@ class StopCheck(unittest.TestCase):
         self.file.write_text("good again")
         self.assertEqual([self.stop(True), self.runs()], [0, 5])
 
+    def test_another_session_does_not_reset_the_limit(self):
+        self.file.write_text("bad 0")
+        self.assertEqual(self.stop(), 2)
+        for version, status in ((1, 2), (2, 2), (3, 0)):
+            self.file.write_text(f"bad {version}")
+            self.assertEqual(self.stop(session="two"), 2)
+            self.assertEqual(self.stop(True), status, version)
+
     def test_a_read_only_store_neither_fails_a_pass_nor_blocks_forever(self):
         (self.root / ".git").chmod(0o555)
         self.addCleanup((self.root / ".git").chmod, 0o755)
         self.assertEqual(self.stop(), 0)
         self.file.write_text("bad")
         self.assertEqual([self.stop(), self.stop(True)], [2, 0])
+
+    def test_state_that_cannot_be_read_back_does_not_block_forever(self):
+        self.file.write_text("bad 0")
+        self.assertEqual(self.stop(), 2)
+        for state in (self.root / ".git").glob("stop-check-*.json"):
+            state.chmod(0o222)
+        self.file.write_text("bad 1")
+        self.assertEqual(self.stop(True), 0)
 
 
 if __name__ == "__main__":

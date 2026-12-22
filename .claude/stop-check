@@ -15,7 +15,7 @@ MAX_BLOCKS = 3
 
 
 def git(cwd, *args):
-    return subprocess.check_output(["git", "--no-optional-locks", "-C", str(cwd), *args], text=True).strip()
+    return subprocess.check_output(["git", "--no-optional-locks", "-C", str(cwd), *args], text=True).removesuffix("\n")
 
 
 def absolute(cwd, *args):
@@ -55,9 +55,9 @@ def load(file):
 def save(file, state):
     try:
         file.write_text(json.dumps(state))
-        return True
     except OSError:
-        return False
+        pass
+    return load(file) == state
 
 
 def run(command, root):
@@ -90,21 +90,23 @@ def block(reason, last):
     return 2
 
 
-def main(commands, cwd, continuing):
+def main(commands, cwd, session, continuing):
     root = repo_root(cwd)
-    file = Path(absolute(root, "--git-path", "stop-check.json"))
-    state = load(file)
+    git_folder = Path(absolute(root, "--git-path", "."))
+    passes = git_folder / "stop-check.json"
+    failures = git_folder / f"stop-check-{hashlib.sha256(str(session).encode()).hexdigest()[:16]}.json"
     current = fingerprint(root, commands)
-    if state.get("passed") == current:
+    if load(passes) == {"passed": current}:
         return 0
-    if continuing and state.get("failed") == current:
+    state = load(failures) if continuing else {}
+    if state.get("failed") == current:
         return block("", True)
     failure = next(filter(None, (run(command, root) for command in commands)), None)
     if failure is None:
-        save(file, {"passed": current})
+        save(passes, {"passed": current})
         return 0
-    blocks = state.get("blocks", 0) if continuing else 0
-    saved = save(file, {"failed": current, "blocks": blocks + 1})
+    blocks = state.get("blocks", 0)
+    saved = save(failures, {"failed": current, "blocks": blocks + 1})
     return block(failure, continuing and (blocks >= MAX_BLOCKS or not saved))
 
 
@@ -112,6 +114,6 @@ if __name__ == "__main__":
     event = json.load(sys.stdin)
     again = event.get("stop_hook_active", False)
     try:
-        sys.exit(main(sys.argv[1:], event.get("cwd") or HOME_REPO, again))
+        sys.exit(main(sys.argv[1:], event.get("cwd") or HOME_REPO, event.get("session_id"), again))
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         sys.exit(block(error, again))
