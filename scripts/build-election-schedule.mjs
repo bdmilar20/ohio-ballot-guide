@@ -1,8 +1,3 @@
-// Generates the recurring Ohio election dates and their dependent deadlines.
-//
-// The output is a review artifact, not proof that a local election will occur.
-// Compare it with the Secretary of State's annual calendar before publishing a
-// new year. See docs/ELECTION_DATES.md.
 import { writeFile } from "node:fs/promises";
 
 import { parseArgs } from "./ingest/vtrapp.mjs";
@@ -95,8 +90,6 @@ function isPresidentialElectionYear(year) {
 function fixedHoliday(holidays, year, month, day) {
   const holiday = utcDate(year, month, day);
   holidays.add(toIso(holiday));
-  // ORC 1.14 makes the following Monday a legal holiday when a fixed-date
-  // holiday falls on Sunday. It does not create a Friday observance for Saturday.
   if (holiday.getUTCDay() === 0) holidays.add(toIso(addDays(holiday, 1)));
 }
 
@@ -110,12 +103,15 @@ function ohioLegalHolidays(year) {
   fixedHoliday(holidays, year, 11, 11);
   fixedHoliday(holidays, year, 12, 25);
 
-  holidays.add(toIso(nthWeekday(year, 1, 1, 3))); // Martin Luther King day
-  holidays.add(toIso(nthWeekday(year, 2, 1, 3))); // Washington-Lincoln day
-  holidays.add(toIso(lastWeekday(year, 5, 1))); // Memorial day
-  holidays.add(toIso(nthWeekday(year, 9, 1, 1))); // Labor day
-  holidays.add(toIso(nthWeekday(year, 10, 1, 2))); // Columbus day
-  holidays.add(toIso(nthWeekday(year, 11, 4, 4))); // Thanksgiving day
+  const floating = {
+    martinLutherKingDay: nthWeekday(year, 1, 1, 3),
+    washingtonLincolnDay: nthWeekday(year, 2, 1, 3),
+    memorialDay: lastWeekday(year, 5, 1),
+    laborDay: nthWeekday(year, 9, 1, 1),
+    columbusDay: nthWeekday(year, 10, 1, 2),
+    thanksgivingDay: nthWeekday(year, 11, 4, 4),
+  };
+  for (const holiday of Object.values(floating)) holidays.add(toIso(holiday));
 
   return holidays;
 }

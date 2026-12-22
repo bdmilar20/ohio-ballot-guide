@@ -4,12 +4,6 @@ import test from "node:test";
 
 const markup = await readFile(new URL("../index.html", import.meta.url), "utf8");
 
-// Hosts that resolve only inside the project's own workspace. The published
-// page shipped a Buzz relay clone URL for days: it worked in review, where the
-// relay is reachable, and would have been a dead link for every voter. These
-// are the review-surface shapes, not an attempt to enumerate every private
-// host — a public-looking domain that happens to be unreachable still gets
-// caught by `npm run check:links`, which probes the URLs data/ cites.
 const NON_PUBLIC_HOST = [
   /(^|\.)communities\.buzz\.xyz$/,
   /(^|\.)localhost$/,
@@ -21,8 +15,6 @@ const NON_PUBLIC_HOST = [
 function absoluteHrefs(html) {
   const hrefs = [];
   for (const [, value] of html.matchAll(/href="([^"]*)"/g)) {
-    // Fragments and `./`-relative paths are resolved against whatever origin
-    // serves the page, so they are correct on Pages and in review alike.
     if (value.startsWith("#") || value.startsWith("./") || value.startsWith("../")) continue;
     hrefs.push(value);
   }
@@ -49,10 +41,6 @@ test("index.html cites no absolute href that only works in review", () => {
   }
 });
 
-// The canonical public mirror. Pinned rather than matched as "some GitHub
-// repository": a shape-only pattern accepts `github.com/example/other-project`
-// just as happily, so it would pass while the About section pointed voters at
-// somebody else's code.
 const SOURCE_URL = "https://github.com/bdmilar20/ohio-ballot-guide";
 
 test("the published page links its own source", () => {

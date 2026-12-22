@@ -1,13 +1,3 @@
-// Generates data/locations.json: every Ohio ZIP and place name mapped to its county.
-//
-// Nothing in the output is hand-written. Re-run this script instead of editing
-// data/locations.json. See CONTRIBUTING.md for where to download the sources.
-//
-//   node scripts/build-locations.mjs \
-//     --zcta .cache/tab20_zcta520_county20_natl.txt \
-//     --pop .cache/zcta_county_rel_10.txt \
-//     --geonames .cache/US.txt
-
 import { readFile, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 
@@ -59,8 +49,6 @@ function parseDelimited(text, delimiter) {
   });
 }
 
-// 2020 relationship file: every county each ZCTA overlaps, with the land area of
-// the overlap. Authoritative for *which* counties a ZIP touches.
 function readZctaParts(text) {
   const counties = new Map();
   const zips = new Map();
@@ -77,8 +65,6 @@ function readZctaParts(text) {
   return { counties, zips };
 }
 
-// 2010 relationship file: the newest edition that carries population per
-// ZCTA-county part. Land area is a poor proxy for where the voters are.
 function readPartPopulations(text) {
   const populations = new Map();
   for (const row of parseDelimited(text, ",")) {
@@ -88,8 +74,6 @@ function readPartPopulations(text) {
   return populations;
 }
 
-// GeoNames postal file: place names, and the ZIPs that have no ZCTA at all
-// (PO-box-only ZIPs are absent from every Census ZCTA file).
 function readGeonames(text) {
   const rows = [];
   for (const line of splitLines(text)) {
@@ -150,8 +134,6 @@ export async function buildLocations({ zcta, pop, geonames, today }) {
     const { basis, ordered, byLand } = orderCounties(parts, populations, zip);
     const countyIds = ordered.map(({ fips }) => slugByFips.get(fips));
 
-    // Nothing was ordered when a ZIP sits in one county, and the picker never
-    // appears, so the ordering rule is only recorded where it decided something.
     if (countyIds.length === 1) {
       stats.singleCounty += 1;
     } else if (basis === "population-2010") {
@@ -168,11 +150,6 @@ export async function buildLocations({ zcta, pop, geonames, today }) {
     };
   }
 
-  // Places, and the ZIPs the Census ZCTA files do not cover.
-  //
-  // A place's counties come from its ZIPs' Census county parts, not from
-  // GeoNames' single county-per-ZIP column. GeoNames files every "Columbus"
-  // ZIP under Franklin, which would hide the Delaware County part of 43235.
   const places = new Map();
   const unknownCounties = new Set();
   let geonamesOnlyZips = 0;

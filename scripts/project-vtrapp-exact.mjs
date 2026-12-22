@@ -86,8 +86,6 @@ export async function projectExactFromArgs(args, { certifiedIssueText, projectEx
   const patternLabeller = officeLabeller({
     ...patterns,
     countyName: config.county_name,
-    // The complete snapshot itself measured every title this exact bundle can
-    // contain, so no separate one-precinct survey is needed here.
     allowedTitles: measuredOfficeTitles,
   });
   const catalogLabeller = catalogOfficeLabeller(officeData.offices, {

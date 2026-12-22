@@ -9,7 +9,7 @@ Public, nonpartisan static site with no build step. Visitors enter an Ohio city 
 - `npm test` — Node unit tests via `node --test` (offline; ignores `e2e/*.spec.mjs`).
 - `npm run test:e2e` — Playwright browser tests at 1280px desktop and 390px phone via `e2e/static-server.mjs` (offline; blocks external hosts).
 - `npm run check:all` — runs `lint`, `check`, `test`, and `test:e2e`.
-- Live scripts (`check:links`, `survey:vtrapp`, `ingest:vtrapp`, `refresh:vtrapp`, `generate:statewide-issues`) talk to government sites and are manual only; never run them from CI.
+- Live scripts (`check:links`, `survey:vtrapp`, `survey:contests`, `ingest:vtrapp`, `refresh:vtrapp`, `generate:statewide-issues`) talk to government sites and are manual only; never run them from CI.
 
 ## Rules that matter
 
@@ -18,7 +18,7 @@ Public, nonpartisan static site with no build step. Visitors enter an Ohio city 
 - **Offline gate:** `lint`, `check`, `test`, and `test:e2e` never touch live services.
 - **Never publish unverified data:** county records require a `coverage` object, generated artifacts are not hand-edited, and ballot data requires passing `gate:vtrapp` before publication.
 - **Honest UI:** render every published contest without collapsing, keep the coverage count above contest cards, keep office notes collapsed by default, use `replaceState` for search URLs so Back stays one step, ignore a `county` query param outside the matched location, and keep `font-size` in `rem` (12px floor).
-- **Code rules:** no inline ESLint disables; no code comments in `app.js`, `src/**`, `e2e/**`, `eslint/**`, or config files; call `setTimeout`/`setInterval` only in `src/timer.mjs`. Preserve rationale in tests, clear names, or docs.
+- **Code rules:** no inline ESLint disables; no code comments in any JavaScript file, except the ones `FILES_AWAITING_COMMENT_CLEANUP` lists in `eslint.config.mjs` (remove a file from that list once it is clean); outside `scripts/` and `test/`, call `setTimeout`/`setInterval` only in `src/timer.mjs`. Preserve rationale in tests, clear names, or docs.
 
 ## Where things live
 

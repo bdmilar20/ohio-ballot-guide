@@ -1,35 +1,11 @@
-// Ingests county ballots from the shared Ohio vendor application at
-// lookup.boe.ohio.gov/vtrapp, which serves 72 of Ohio's 88 county boards.
-//
-// This emits a versioned source snapshot. It does NOT write data/elections.json.
-// A separate projector owns the product decision about what a county-only
-// lookup may publish. See docs/BALLOT_INGESTION.md for the contract this is
-// built to and for what the survey of all 88 county boards found.
-//
-//   node scripts/ingest/vtrapp.mjs --county adams --election 20261103G \
-//     --out .cache/vtrapp-adams-20261103G.json
-//
-// It talks to a live government server, so like check-links it is run by hand,
-// never from CI. Every parser here is a pure function over captured HTML and is
-// tested against fixtures in test/fixtures/vtrapp.
-
 import { createHash } from "node:crypto";
 import { writeFile } from "node:fs/promises";
 
-// Bumped to 2 when enumeration gained `unexplained_rows`. A v1 snapshot was
-// produced by a parser that took the first <table> on the page and never
-// checked that it understood every row, so it carries no evidence that its
-// precinct list was the whole county. The version is what lets a consumer
-// refuse one; the field alone cannot, since both versions say 1 otherwise.
 export const SCHEMA_VERSION = 2;
 export const VENDOR_BASE = "https://lookup.boe.ohio.gov/vtrapp";
 
-// The vendor's "Not a Customer" placeholder. A county that does not use this
-// application still answers 200, so a status check alone reports success for a
-// county that published nothing.
 const NOT_A_CUSTOMER = /Not a Customer/i;
 
-// Ohio boards run on Eastern time and the vendor prints a bare wall clock.
 const VENDOR_TIME_ZONE = "America/New_York";
 
 const ENTITIES = {
@@ -51,8 +27,6 @@ function decodeEntities(value) {
 
 const collapse = (value) => decodeEntities(value).replace(/\s+/g, " ").trim();
 
-// Splits an HTML fragment on <br> boundaries and on block tags, then strips the
-// remaining inline markup. Keeps one source line per line the ballot shows.
 function toLines(fragment) {
   return fragment
     .replace(/<br\s*\/?>/gi, "\n")
@@ -63,7 +37,6 @@ function toLines(fragment) {
     .filter(Boolean);
 }
 
-/** The vendor slug is not our county id: it has no hyphens (van-wert -> vanwert). */
 export function vendorSlug(countyId) {
   if (typeof countyId !== "string" || !/^[a-z][a-z-]*$/.test(countyId)) {
     throw new Error(`Invalid county id: ${JSON.stringify(countyId)}`);
@@ -90,11 +63,6 @@ export function ballotPdfUrl(slug, { electionKey, precinctId, style }, base = VE
   return `${base}/${slug}/getballot.aspx?${query}`;
 }
 
-/**
- * Three responses are distinguishable and they mean different things: a served
- * county, a county that does not use the application, and a slug that does not
- * exist. Only the first may proceed.
- */
 export function classifyCountyResponse({ status, body }) {
   if (status === 500) return "unknown-slug";
   if (status !== 200) return "error";
@@ -102,7 +70,6 @@ export function classifyCountyResponse({ status, body }) {
   return "served";
 }
 
-/** Resolves a wall clock in Ohio's time zone to an exact instant and ISO offset. */
 export function parseVendorTimestamp(stamp) {
   const match = stamp.match(/^(\d{2})\/(\d{2})\/(\d{2})\s+(\d{2}):(\d{2}):(\d{2})\s*(AM|PM)$/i);
   if (!match) throw new Error(`Unrecognized vendor timestamp: ${stamp}`);
@@ -111,9 +78,6 @@ export function parseVendorTimestamp(stamp) {
   if (meridiem.toUpperCase() === "PM") hour += 12;
   const parts = [2000 + Number(yy), Number(mm) - 1, Number(dd), hour, Number(minute), Number(second)];
 
-  // Converge on the UTC instant whose Eastern wall clock is the printed one.
-  // Two passes settle every case except the ambiguous hour of a DST fall-back,
-  // where the earlier (daylight) instant is the conventional reading.
   let instant = Date.UTC(...parts);
   for (let pass = 0; pass < 2; pass += 1) {
     instant = Date.UTC(...parts) - zoneOffsetMinutes(instant) * 60_000;
@@ -163,28 +127,12 @@ export function parseListing(html) {
   return {
     sourceUpdatedAt: stamp ? parseVendorTimestamp(stamp) : null,
     sourceUpdatedRaw: stamp,
-    // The leading option is the "Select an Election Date" prompt, not an election.
     elections: selectOptions(html, "cmbelectionlist").filter((option) => option.value !== "NONE"),
   };
 }
 
-/** The vendor's own id for the "Find Ballots" results table. */
 export const PRECINCT_TABLE_ID = "tblvtrlist";
 
-/**
- * Reads the precinct-split table produced by "Find Ballots".
- *
- * The row links are single-quoted, so an href="..." pattern silently matches
- * nothing here and the table looks empty.
- *
- * The table is taken by the vendor's own id and read with extractElement, not
- * as the first `<table[\s\S]*?</table>` on the page. Both of those shortcuts
- * fail in the direction of over-reporting coverage: the first table on a
- * redesigned page may be a layout table, and a lazy close-tag match on a table
- * containing a nested one stops early, which drops the rows after the nested
- * table from `precincts` *and* from `listed`, so the two still agree and a
- * fraction of the county certifies as the whole county.
- */
 export function parsePrecincts(html) {
   const table = extractElement(html, new RegExp(`<table[^>]*id="${PRECINCT_TABLE_ID}"[^>]*>`, "i"));
   if (table === null) return { tableFound: false, listed: 0, precincts: [], skipped: [], unexplained: [] };
@@ -198,15 +146,6 @@ export function parsePrecincts(html) {
     })),
   );
 
-  // Every row of this table is either the one `<th>` header row or a precinct
-  // row whose cells carry `headers=`. A third kind of row is structure we did
-  // not parse, and the one we expect is an ASP.NET GridView pager: a paged
-  // table makes `listed` and `parsed` agree on a *subset* of the county, which
-  // is the single failure mode that looks exactly like success, and a
-  // projection intersected over fewer precincts admits more content as common,
-  // not less. No served county pages today — Summit lists all 479 splits in one
-  // 692 KB response, and no county's table carries a `Page$n` postback — so
-  // this exists to stop a vendor change rather than to parse one.
   const dataRows = [];
   const unexplained = [];
   let headerSeen = false;
@@ -237,19 +176,6 @@ export function parsePrecincts(html) {
     const pdfParams = new URLSearchParams(decodeEntities(pdf));
     const accessibleParams = new URLSearchParams(decodeEntities(accessible));
 
-    // The two links are one identity and have to be checked as one. We fetch
-    // the accessible link but read the election key and style off the PDF link,
-    // so a row whose links point at different ballots would be fetched as a
-    // ballot it is not. The vendor lowercases its whole accessible query string
-    // and leaves the PDF link cased (elect=20261103G vs elec=20261103g), so
-    // every field here folds case. Requiring prsid to match exactly instead
-    // looks safer and is not: in Adams every precinct id is digits, so the fold
-    // is a no-op and the strict rule passes, but Lucas ids carry letters
-    // (prsid=001A__1 vs prsid=001a__1) and the strict rule declined 267 of its
-    // 315 rows, which failed the whole county closed. Case is not significant
-    // to the vendor either — 001A__1 and 001a__1 return the same 27-contest
-    // ballot, a different id returns a different one, and a bogus id errors.
-    // The *stored* id stays the PDF link's value verbatim; only agreement folds.
     const precinctId = pdfParams.get("prsid");
     const identity = [
       { name: "prsid", pdf: precinctId, accessible: accessibleParams.get("prsid") },
@@ -273,8 +199,6 @@ export function parsePrecincts(html) {
       id: precinctId,
       name: byHeader.Precinct_Name?.text ?? null,
       split: byHeader.Precinct_Split?.text ?? null,
-      // The style code is authoritative; the cell label ("X - NONPARTISAN") is
-      // evidence to keep, not a key to deduplicate on.
       vendor_style: pdfParams.get("bpty"),
       vendor_style_label: byHeader.Style?.text ?? null,
       election_key: pdfParams.get("elect"),
@@ -285,14 +209,6 @@ export function parsePrecincts(html) {
 
 const VOTE_FOR = /\(\s*vote for (?:not more than|no more than|up to)?\s*(\d+)\s*\)/i;
 
-/**
- * Extracts an element's inner HTML by counting nesting depth.
- *
- * A lazy `([\s\S]*?)</div>` stops at the first close tag, which for a ballot
- * issue is the end of its own `issuetext` block rather than the end of the
- * panel. Truncating there would hide text from verifyTextCoverage, which can
- * only check the fragment it is given.
- */
 export function extractElement(html, openPattern) {
   const open = html.match(openPattern);
   if (!open) return null;
@@ -308,7 +224,6 @@ export function extractElement(html, openPattern) {
   return null;
 }
 
-/** Parses one contest out of an accessible-ballot page. */
 export function parseContestPage(html, { sourceUrl = null } = {}) {
   const position = html.match(/viewing contest\s*(\d+)\s*of\s*(\d+)/i);
   if (!position) throw new Error("No contest position found on the accessible ballot page");
@@ -322,13 +237,6 @@ export function parseContestPage(html, { sourceUrl = null } = {}) {
   };
 }
 
-/**
- * Turns the contest panel into a record that keeps every piece of source text.
- *
- * Nothing is dropped: the heading lines, the issue body, and the raw choice
- * lines are all retained, and verifyTextCoverage refuses a parse that loses a
- * word. Party is nullable because judicial and many local races are nonpartisan.
- */
 export function normalizeContest(panelHtml, { order, sourceUrl = null } = {}) {
   const heading = panelHtml.match(/<h2[^>]*class="balofficename"[^>]*>([\s\S]*?)<\/h2>/i);
   if (!heading) throw new Error(`Contest ${order} has no heading`);
@@ -358,14 +266,6 @@ export function normalizeContest(panelHtml, { order, sourceUrl = null } = {}) {
     if (lines.length > 2) {
       uncertain.push({ choice: position, reason: `${lines.length} lines in one choice; kept verbatim in raw_lines` });
     }
-    // Erie prints its write-in row with U+2010 HYPHEN rather than an ASCII
-    // hyphen, and an ASCII-only pattern leaves write_in false on all four of
-    // them. The row then survives productRace's write-in filter and publishes
-    // as a candidate literally named "Write-in", while allows_write_in says the
-    // contest takes no write-ins --- and the extra member defeats the
-    // candidate-set comparison that identifies statewide races. Matched here
-    // across the Unicode dashes instead of normalizing the text, because
-    // raw_lines feeds the content fingerprint and must stay verbatim.
     const writeIn = /^write[\p{Pd}\u2212\u00ad\s]?in$/iu.test(lines[0]);
     return {
       name: lines[0],
@@ -394,13 +294,6 @@ export function normalizeContest(panelHtml, { order, sourceUrl = null } = {}) {
   return contest;
 }
 
-/**
- * Fails closed when normalization would drop source text.
- *
- * The panel contains only the heading, the optional issue body, and the
- * choices, so every word in it must survive into the record. A contest we
- * cannot represent completely is worse than a contest we refuse to ingest.
- */
 export function verifyTextCoverage(panelHtml, contest) {
   const words = (value) => collapse(value).split(" ").filter(Boolean);
   const sourceWords = toLines(panelHtml).flatMap(words);
@@ -427,22 +320,8 @@ export function verifyTextCoverage(panelHtml, contest) {
   }
 }
 
-// Per-precinct provenance rather than ballot content: source_url carries the
-// precinct in its query string, so hashing it would make every precinct unique
-// and defeat deduplication entirely. Everything else in a contest record is
-// content and takes part in the ballot's identity.
 const NON_CONTENT_CONTEST_FIELDS = new Set(["source_url"]);
 
-/**
- * Stable identity for a complete normalized ballot.
- *
- * Naming the hashed fields by hand let a ballot change without changing its id:
- * a choice's third line is preserved in raw_lines and shown to a reviewer, but
- * was left out of the canonical form, so two different ballots deduplicated
- * into one. The identity is therefore the whole record minus an explicit
- * exclusion list, which hashes a field added later by default instead of
- * silently ignoring it.
- */
 export function ballotId(contests) {
   const canonical = contests.map((contest) =>
     canonicalize(
@@ -452,7 +331,6 @@ export function ballotId(contests) {
   return `sha256:${createHash("sha256").update(JSON.stringify(canonical)).digest("hex")}`;
 }
 
-/** Sorts object keys at every depth so the hash cannot depend on key order. */
 function canonicalize(value) {
   if (Array.isArray(value)) return value.map(canonicalize);
   if (value === null || typeof value !== "object") return value;
@@ -473,24 +351,8 @@ export function hiddenFields(html) {
   );
 }
 
-// The vendor serves a degraded page to a user agent that does not begin with
-// "Mozilla/5.0" — the listing comes back 2 KB shorter and "Find Ballots" then
-// answers an error page with no precinct table. Verified 2026-10-16: the prefix
-// is the whole gate, so the tool can still name itself after it.
 const USER_AGENT = "Mozilla/5.0 (compatible; ohio-ballot-guide/0.1; manual ingest)";
 
-/**
- * A request that never produced an answer: a timeout, a refused or dropped
- * connection, a DNS failure, a body that died mid-stream.
- *
- * Typed so a caller can tell it apart from everything else that can throw on
- * the way through a county. The distinction is not cosmetic: a transport
- * failure says nothing about the county and is answered by running again,
- * while a parse failure or a bug here is a fact about this code that re-running
- * will reproduce. A caller that cannot tell them apart has to treat one like
- * the other, and the safe-looking choice -- record it, continue -- turns a
- * parser regression into 88 counties labelled "try again."
- */
 export class VendorTransportError extends Error {
   constructor(url, cause, { attempts = 1 } = {}) {
     const retried = attempts > 1 ? ` after ${attempts} attempts` : "";
@@ -501,11 +363,6 @@ export class VendorTransportError extends Error {
   }
 }
 
-/**
- * Minimal WebForms client. The vendor's listing needs an autopostback to select
- * the election and a submit to list precincts, and the accessible ballot pages
- * one contest at a time, so the session's __VIEWSTATE has to be carried along.
- */
 export function createVendorClient({
   fetchImpl = fetch,
   base = VENDOR_BASE,
@@ -536,8 +393,6 @@ export function createVendorClient({
         });
         const jar = response.headers?.getSetCookie?.() ?? [];
         if (jar.length) cookie = jar.map((entry) => entry.split(";")[0]).join("; ");
-        // Reading the body is a second chance to lose the connection, and a
-        // half-read page is a transport failure rather than a vendor answer.
         const body = await response.text();
         return { status: response.status, body };
       } catch (error) {
@@ -552,27 +407,12 @@ export function createVendorClient({
   return { base, request, post, pause };
 }
 
-/**
- * Applies every gate that decides whether a parsed precinct listing is the
- * whole county, and throws naming the county when one fails.
- *
- * This is separate from ingestCounty so that anything else asking "is this
- * county's precinct listing complete?" — the coverage survey, in particular —
- * gets the answer from these rules rather than from a second copy of them. A
- * second copy would drift, and it would drift in the direction that reads as
- * coverage: a survey more permissive than the adapter reports counties as
- * enumerable that the adapter then refuses, and one that is stricter hides
- * counties we could publish. Both are silent.
- */
 export function assertEnumeration({ countyId, electionKey, tableFound, listed, precincts, skipped, unexplained }) {
   if (!tableFound) {
     throw new Error(
       `${countyId}: the "Find Ballots" response has no table with id="${PRECINCT_TABLE_ID}", so the vendor's results markup changed`,
     );
   }
-  // An unparsed row is the only enumeration failure the count check cannot see:
-  // a pager row is not a precinct row, so listed and parsed agree over the page
-  // the vendor happened to serve.
   if (unexplained.length > 0) {
     throw new Error(
       `${countyId}: the results table has ${unexplained.length} row(s) this adapter does not parse` +
@@ -588,9 +428,6 @@ export function assertEnumeration({ countyId, electionKey, tableFound, listed, p
         (skipped.length ? ` (${skipped[0].reason})` : ""),
     );
   }
-  // The rows carry their own election key. If the vendor answered with a
-  // different election than the one we selected, the snapshot would be labelled
-  // with an election it does not contain.
   const wrongElection = precincts.find((precinct) => precinct.election_key !== electionKey);
   if (wrongElection) {
     throw new Error(
@@ -599,26 +436,6 @@ export function assertEnumeration({ countyId, electionKey, tableFound, listed, p
   }
 }
 
-/**
- * Fetches one county's complete precinct ballots for one election.
- *
- * Every gate in docs/BALLOT_INGESTION.md throws rather than returning a partial
- * snapshot, because a snapshot that silently covers fewer precincts than the
- * county listed looks like coverage and is not.
- */
-/**
- * Walks the vendor's four opening requests and returns the county's precinct
- * list: the opening GET, the election autopostback, the "Find Ballots" POST,
- * and the version gate over the page it answers with.
- *
- * Extracted because three callers need exactly this sequence --- the ingest
- * below, the coverage survey, and the contest survey --- and a second copy of
- * it is how the statewide-issue generator ended up walking the vendor without
- * the stamp gate or the enumeration check. Every refusal here is the adapter's
- * own, including the ones a lighter caller might be tempted to skip: a county
- * whose precinct table cannot be fully accounted for is not a county anything
- * should report a number about.
- */
 async function selectElection({ client, listing, countyId, electionKey, body, action = "selecting" }) {
   const fields = {
     ...hiddenFields(body),
@@ -669,14 +486,7 @@ async function openCountyListing({ client, countyId, electionKey }) {
     );
   }
 
-  // Select the election (autopostback), then ask for the precinct list. A
-  // failed postback returns a page with no __VIEWSTATE, which would otherwise
-  // surface three steps later as an empty precinct table.
   const selected = await selectElection({ client, listing, countyId, electionKey, body: first.body });
-  // The stamp is election-scoped. Miami's opening GET defaults to its special
-  // election, whose stamp differs from the requested general election. The
-  // selected response is the first page that identifies the version we are
-  // about to walk, so all later comparisons must anchor here.
   const parsedListing = selected.parsed;
   await client.pause();
   const submitFields = {
@@ -697,15 +507,6 @@ async function openCountyListing({ client, countyId, electionKey }) {
   return { slug, listing, parsedListing, enumeration, precincts: enumeration.precincts };
 }
 
-/**
- * Reads one county's first enumerated ballot and nothing else.
- *
- * For callers that measure the ballot's shape rather than publish it: one walk
- * instead of the whole county, at the cost of saying nothing about precincts
- * other than the one it read. The stamp is re-checked after the walk for the
- * same reason the ingest does it --- a board editing mid-walk otherwise yields
- * contests from two versions of the ballot and reports success.
- */
 export async function readFirstBallot({ client, countyId, electionKey }) {
   const opened = await openCountyListing({ client, countyId, electionKey });
   const precinct = opened.precincts[0];
@@ -772,11 +573,6 @@ export async function ingestCounty({
     await client.pause();
   }
 
-  // Checking the stamp at enumeration only covers the cheap end of the run. The
-  // ballot walk is the long part — roughly one request per contest per precinct,
-  // about 550 for Adams — so re-read the listing afterwards and require the same
-  // stamp. Without this, a source update partway through yields a snapshot that
-  // mixes two versions of the ballot and reports success.
   await recheckSelectedStamp({
     client,
     listing,
@@ -808,16 +604,6 @@ export async function ingestCounty({
   };
 }
 
-/**
- * The vendor prints its own update stamp on every page of the flow, which makes
- * it the source's version marker for the run. A missing stamp is missing
- * identity evidence, not agreement, so absence fails here rather than passing.
- *
- * Exported for the same reason assertEnumeration is: the coverage survey walks
- * the same first two requests and has to apply the same version gate, or it
- * reports a county the adapter would then reject when the board edits between
- * the opening GET and the precinct-list POST.
- */
 export function requireSameStamp(countyId, expected, body, where) {
   const actual = parseListing(body).sourceUpdatedRaw;
   if (!actual) {
@@ -851,8 +637,6 @@ export async function walkBallot({ client, url, countyId, precinct }) {
         `${countyId}: precinct ${precinct.id} ballot walk stopped at contest ${expected} of ${start.total} with HTTP ${next.status}`,
       );
     }
-    // A walk that stops early returns a page the contest parser cannot read.
-    // Report that as the truncation it is rather than as a parse failure.
     let parsed;
     try {
       parsed = parseContestPage(next.body, { sourceUrl: url });
@@ -879,7 +663,6 @@ export async function walkBallot({ client, url, countyId, precinct }) {
   return contests;
 }
 
-/** 20261103G -> 2026-11-03-general, matching data/elections.json ids. */
 export function electionIdFromKey(electionKey) {
   const match = electionKey.match(/^(\d{4})(\d{2})(\d{2})([A-Z])$/i);
   if (!match) throw new Error(`Unrecognized vendor election key: ${electionKey}`);
@@ -894,7 +677,6 @@ export function parseArgs(argv) {
   for (let index = 0; index < argv.length; index += 1) {
     const argument = argv[index];
     if (!argument.startsWith("--")) throw new Error(`Unexpected argument: ${argument}`);
-    // Split on the first "=" only: a value may legitimately contain one.
     const separator = argument.indexOf("=");
     const flag = separator === -1 ? argument : argument.slice(0, separator);
     const value = separator === -1 ? argv[++index] : argument.slice(separator + 1);

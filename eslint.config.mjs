@@ -12,6 +12,21 @@ const STRICT_FILES = [
   "eslint/**/*.mjs",
 ];
 
+const FILES_AWAITING_COMMENT_CLEANUP = [
+  "scripts/build-refresh-config.mjs",
+  "scripts/check-refresh-config.mjs",
+  "scripts/project-vtrapp.mjs",
+  "scripts/refresh-vtrapp.mjs",
+  "scripts/validate-data.mjs",
+  "test/ballot-coverage.test.mjs",
+  "test/lookup.test.mjs",
+  "test/refresh-config-generator.test.mjs",
+  "test/refresh-config.test.mjs",
+  "test/refresh-vtrapp.test.mjs",
+  "test/validation.test.mjs",
+  "test/vtrapp-projector.test.mjs",
+];
+
 const TIMER_MESSAGE = "Use src/timer.mjs instead of calling setTimeout or setInterval directly.";
 
 export default [
@@ -75,7 +90,8 @@ export default [
     },
   },
   {
-    files: STRICT_FILES,
+    files: [...STRICT_FILES, "scripts/**/*.mjs", "test/**/*.mjs"],
+    ignores: FILES_AWAITING_COMMENT_CLEANUP,
     plugins: {
       local: {
         rules: {

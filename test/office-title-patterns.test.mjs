@@ -30,13 +30,10 @@ test("the longest printed phrase wins and must end on a word boundary", () => {
   assert.equal(label("For County Auditor").office, "County Auditor");
   assert.equal(label("For County Auditor").matched, "County Auditor", "not the shorter 'Auditor'");
   assert.equal(label("For Auditor").matched, "Auditor");
-  // "Auditor" is a prefix of the letters but not of the words.
   assert.equal(label("For Auditors Association"), null);
 });
 
 test("a qualifier the county printed is kept exactly as printed", () => {
-  // District, division and term are the difference between two seats on one
-  // ballot. Dropping one shows a voter two contests with the same name.
   assert.equal(
     label("For Judge of the Court of Appeals (9th District) (Unexpired term ending 2-9-2029)").office,
     "Judge of the Court of Appeals (9th District) (Unexpired term ending 2-9-2029)",
@@ -60,8 +57,6 @@ test("a correction applies to a whole title, never to a fragment of one", () => 
   assert.equal(label("For County Comissioner").office, "County Commissioner");
   assert.equal(label("For County Comissioner").corrected, true);
   assert.equal(label("For County Commissioner").corrected, false);
-  // The misspelling is listed whole precisely so it cannot generalise. A
-  // different contest that happens to contain it stays a refusal.
   assert.equal(label("For County Comissioner of Something Else"), null);
 });
 
@@ -132,7 +127,6 @@ const SURVEY = {
   },
   local_office_titles: {
     "For County Auditor": { county_count: 2, instances: 2, counties: ["adams", "brown"] },
-    // Two seats in one county: one title, two contests.
     "For County Commissioner": { county_count: 1, instances: 2, counties: ["adams"] },
     "For Township Trustee": { county_count: 1, instances: 1, counties: ["brown"] },
   },
@@ -154,8 +148,6 @@ test("coverage counts contests, not the counties that print a title", () => {
   const measured = coverage();
   assert.equal(measured.titles_labelled, 2);
   assert.equal(measured.titles_total, 3);
-  // Four, not three: Adams prints its commissioner title twice. Counting
-  // counties would understate what the patterns cover.
   assert.equal(measured.instances_labelled, 4);
   assert.equal(measured.local_office_instances, 5);
   assert.deepEqual(
@@ -198,10 +190,6 @@ test("measuring an older survey refuses instead of reporting NaN", () => {
 });
 
 test("the committed patterns reproduce the office table Adams needed written by hand", async () => {
-  // These seven are exactly what config/vtrapp-20261103G.json carried for
-  // Adams before any pattern existed, written out by a person reading the
-  // county's ballot. If the pattern set cannot reproduce them it is not ready
-  // to replace that work for the other sixty-nine counties.
   const handWritten = {
     "For Representative to Congress (2nd District)": {
       office_id: "us-representative",
@@ -238,9 +226,6 @@ test("county display names come from the published locations, not from the id", 
 });
 
 test("free text after a known office phrase is refused, not kept as a qualifier", async () => {
-  // Found in review. Each of these labelled before the qualifier rule existed,
-  // and each would have published a real office id from a title no county has
-  // ever printed.
   const committed = readPatterns(
     JSON.parse(await readFile(new URL("../data/office-title-patterns.json", import.meta.url), "utf8")),
   );
@@ -252,7 +237,6 @@ test("free text after a known office phrase is refused, not kept as a qualifier"
   ]) {
     assert.equal(officeFromTitle(title, { ...committed, countyName: "Adams" }), null, title);
   }
-  // A parenthesised qualifier is still carried through.
   assert.equal(
     officeFromTitle("For State Senator (17th District)", { ...committed, countyName: "Adams" }).office,
     "State Senator (17th District)",
@@ -274,9 +258,6 @@ test("a labeller with no allowedTitles decision at all is refused", () => {
 });
 
 test("surveyedTitlesFor refuses to authorize titles from another election's survey", () => {
-  // A primary and a general print different offices, so a survey of one is no
-  // measurement of the other. Before this check the November job read the
-  // March survey and published from it.
   assert.deepEqual([...surveyedTitlesFor(SURVEY, "adams", ELECTION_ID)].sort(), [
     "For County Auditor",
     "For County Commissioner",

@@ -32,7 +32,6 @@ const HOUR = 3_600_000;
 const projectRoot = dirname(dirname(fileURLToPath(import.meta.url)));
 const candidateText = await readFile(join(projectRoot, "data", "elections.json"), "utf8");
 
-/** A log built from plain (when, what the stamp said) pairs. */
 function logOf(...entries) {
   let log = emptyLog({ election: ELECTION });
   for (const [observedAt, stamps] of entries) {
@@ -46,23 +45,13 @@ function logOf(...entries) {
   return log;
 }
 
-/**
- * A refresh job as refreshVtrapp writes one. The election key is part of the
- * real shape, so fixtures carry it rather than omitting the field the gate
- * compares against the log.
- */
 const job = (fields) => ({ vendor_election_key: ELECTION.vendor_key, ...fields });
-// The projection inputs a real bundle records a digest for. A summary without
-// them is not replayable, so the gate refuses it and fixtures carry them.
 const inputTexts = Object.fromEntries(REFRESH_INPUT_FILES.map((file) => [file, `{"fixture":"${file}"}\n`]));
 const summaryInputs = REFRESH_INPUT_FILES.map((file) => ({
   file,
   sha256: candidateDigest(inputTexts[file]),
   source: "repository",
 }));
-// The manifest is the fourth projection input: it carries the office mappings
-// and age limits. It is recorded by semantic digest, so the fixture text and
-// the recorded digest have to be derived from the same value.
 const manifestFixture = {
   schema_version: 1,
   jobs: [{
@@ -110,9 +99,6 @@ test("an unmoved stamp settles once two observations span the quiet window", () 
 });
 
 test("the quiet span is measured between observations, not from the stamp's age", () => {
-  // A stamp six weeks old, seen twice two hours apart, is not settled: the
-  // age-based reading would call it the stalest county in the state and the
-  // movement-based reading simply has not watched it long enough yet.
   const stamp = "2026-09-02T09:00:00-04:00";
   const log = logOf(["2026-10-18T12:00:00Z", { huron: stamp }], ["2026-10-18T14:00:00Z", { huron: stamp }]);
   const result = settleCounty(log, "huron");
@@ -133,8 +119,6 @@ test("a stamp that moves resets the evidence rather than averaging it", () => {
 });
 
 test("agreement across a gap still counts, because the stamp only moves forward", () => {
-  // A county absent from the middle run is not evidence of a change: an edit
-  // would have advanced the stamp, and an advanced stamp cannot come back.
   const stamp = "2026-10-01T09:00:00-04:00";
   const log = logOf(
     ["2026-10-10T12:00:00Z", { noble: stamp }],
@@ -159,9 +143,6 @@ test("a stamp moving backwards is reported rather than settled", () => {
 });
 
 test("a stamp that leaves and returns is not two agreeing sightings", () => {
-  // Pins the walk back through the agreeing run rather than a comparison of
-  // the two ends: a revert makes the ends equal without the stamp having held,
-  // and here it is the regression itself that gets reported.
   const original = "2026-10-01T09:00:00-04:00";
   const log = logOf(
     ["2026-10-08T12:00:00Z", { ross: original }],
@@ -237,14 +218,10 @@ test("a coverage survey reduces to one observation carrying only observed stamps
 test("the gate counts the walk itself as the newest sighting", () => {
   const stamp = "2026-10-12T14:32:40-04:00";
   const log = logOf(["2026-10-18T12:00:00Z", { adams: stamp }]);
-  // One survey plus a walk two days later is two agreeing sightings, so the
-  // ingest closes the gap between the last survey and the published data.
   const result = assertSettled(log, { countyId: "adams", stamp, observedAt: "2026-10-20T13:00:00Z" });
   assert.equal(result.status, "settled");
   assert.equal(result.quiet_hours, 49);
 
-  // A board that edited after the survey moved the stamp, so the walk
-  // disagrees with every sighting before it and the county waits.
   assert.throws(
     () => assertSettled(log, { countyId: "adams", stamp: "2026-10-19T08:00:00-04:00", observedAt: "2026-10-20T13:00:00Z" }),
     /adams is not settled: the stamp changed/,
@@ -254,17 +231,12 @@ test("the gate counts the walk itself as the newest sighting", () => {
 test("a later survey vouches for an earlier walk at the same stamp", () => {
   const stamp = "2026-10-12T14:32:40-04:00";
   const log = logOf(["2026-10-18T12:00:00Z", { adams: stamp }], ["2026-10-21T12:00:00Z", { adams: stamp }]);
-  // The walk sits between two agreeing surveys. Since the stamp only moves
-  // forward, the later survey proves the captured ballot is still current, so
-  // walking first and settling afterwards is allowed.
   const result = assertSettled(log, { countyId: "adams", stamp, observedAt: "2026-10-18T13:00:00Z" });
   assert.equal(result.status, "settled");
   assert.equal(result.quiet_hours, 72);
 });
 
 test("the gate refuses a walk the board superseded, even once the new stamp settles", () => {
-  // This is the failure the status check alone misses: adams settles fine at
-  // its new stamp while the data in hand is the ballot it replaced.
   const walked = "2026-10-12T14:32:40-04:00";
   const current = "2026-10-19T08:00:00-04:00";
   const log = logOf(["2026-10-20T12:00:00Z", { adams: current }], ["2026-10-23T12:00:00Z", { adams: current }]);
@@ -341,10 +313,6 @@ test("the publication gate is bound to one complete, validated candidate artifac
     );
   });
 
-  // A projection decision depends on three data files beside the manifest. A
-  // summary that does not record them describes a bundle nobody can replay,
-  // and a recorded digest nobody compares is a claim about bytes rather than a
-  // check of them.
   await t.test("every projection input is recorded", () => {
     assert.throws(() => assertRefreshBundle({ ...valid, inputs: undefined }, candidateText), /records no inputs/);
     for (const file of REFRESH_INPUT_FILES) {
@@ -362,9 +330,6 @@ test("the publication gate is bound to one complete, validated candidate artifac
     }
   });
 
-  // Found in review: the three data files were verified and the manifest was
-  // not, so the one input that actually names an office could be swapped with
-  // every other check still passing.
   await t.test("the manifest the run projected under is recorded and verified", () => {
     assert.throws(
       () => assertRefreshBundle({ ...valid, manifest_sha256: undefined }, candidateText),
@@ -388,8 +353,6 @@ test("the publication gate is bound to one complete, validated candidate artifac
     );
   });
 
-  // Reformatting a manifest changes no decision, so it must not refuse: the
-  // digest is over a key-sorted form for exactly this reason.
   await t.test("a reformatted manifest carrying the same decisions still verifies", () => {
     const reordered = { jobs: manifestFixture.jobs, schema_version: manifestFixture.schema_version };
     assert.notEqual(JSON.stringify(reordered), JSON.stringify(manifestFixture));
@@ -415,8 +378,6 @@ test("the publication gate is bound to one complete, validated candidate artifac
 });
 
 test("a zero quiet window still requires two independent sightings", () => {
-  // --quiet-hours 0 is a reasonable thing to type while debugging; it must not
-  // turn one sighting into proof that nothing moved.
   const stamp = "2026-10-12T14:32:40-04:00";
   const log = logOf([new Date(Date.now() - HOUR).toISOString(), { adams: stamp }]);
   assert.equal(settleCounty(log, "adams", { quietHours: 0 }).status, "seen-once");
@@ -439,8 +400,6 @@ test("the schema version is pinned so a reshaped log cannot be read as this one"
 });
 
 test("the CLI exits nonzero on an unsettled bundle and zero on a settled one", async (t) => {
-  // The exit code is the whole point of the gate: it has to be usable in front
-  // of publishing without anyone reading its output.
   const directory = await mkdtemp(join(tmpdir(), "vtrapp-gate-cli-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
 
@@ -451,9 +410,6 @@ test("the CLI exits nonzero on an unsettled bundle and zero on a settled one", a
     JSON.stringify(logOf(["2026-10-18T12:00:00Z", { adams: stamp, huron: "2026-09-02T09:00:00-04:00" }])),
   );
 
-  // The gate verifies each recorded input digest against the bundle's own copy
-  // and hands those copies to the canonical validator, so a bundle fixture
-  // carries the repository's real input files rather than placeholders.
   const repositoryInputs = Object.fromEntries(
     await Promise.all(REFRESH_INPUT_FILES.map(async (file) => [
       file,
@@ -489,8 +445,6 @@ test("the CLI exits nonzero on an unsettled bundle and zero on a settled one", a
   assert.equal(pass.status, 0, pass.stderr);
   assert.match(pass.stdout, /All 1 counties .* are settled at the stamp they were walked at/);
 
-  // A hand-built summary can recompute the digest and claim "lgtm". The gate
-  // must re-run the canonical validator rather than trust that string.
   const invalidCandidateText = jsonText({ elections: [] });
   const forged = join(directory, "refresh-forged-validation");
   await mkdir(forged);
@@ -507,10 +461,6 @@ test("the CLI exits nonzero on an unsettled bundle and zero on a settled one", a
   assert.equal(unvalidated.status, 1);
   assert.match(unvalidated.stderr, /candidate elections data failed validation/);
 
-  // The office a county publishes is derived from the bundled patterns and
-  // bounded by the bundled survey, so editing one of those after the refresh
-  // changes what a replay would publish. The gate reads the bundle's own
-  // copies and must refuse when they no longer match the recorded digest.
   const editedInput = join(directory, "refresh-edited-input");
   await mkdir(editedInput);
   await writeFile(join(editedInput, CANDIDATE_ELECTIONS_FILE), candidateText);
@@ -526,10 +476,6 @@ test("the CLI exits nonzero on an unsettled bundle and zero on a settled one", a
   assert.equal(tampered.status, 1);
   assert.match(tampered.stderr, /office-title-patterns\.json in this refresh bundle is .* but its summary records/);
 
-  // The gate re-runs the canonical validator, and it has to run it over the
-  // bundle's own inputs. Before this it passed only the candidate, locations,
-  // offices and county boards, so a bundled pattern file the validator would
-  // refuse was never read: the repository's good copy was checked instead.
   const unusedPattern = JSON.parse(await readFile(join(projectRoot, "data", "office-title-patterns.json"), "utf8"));
   unusedPattern.patterns.push({ printed: "Dogcatcher", office_id: "county-auditor", office: "County Dogcatcher" });
   const unusedPatternText = `${JSON.stringify(unusedPattern, null, 2)}\n`;
@@ -552,9 +498,6 @@ test("the CLI exits nonzero on an unsettled bundle and zero on a settled one", a
   assert.equal(badBundledInput.status, 1);
   assert.match(badBundledInput.stderr, /every office title pattern must match at least one title the survey found/);
 
-  // The stamp evidence belongs to the exact validated candidate. Editing the
-  // candidate after refresh must invalidate the bundle before county
-  // settlement is considered.
   await writeFile(join(settled, CANDIDATE_ELECTIONS_FILE), jsonText({ elections: [{ id: "mixed-in" }] }));
   const altered = gate(["--refresh", settled]);
   assert.equal(altered.status, 1);
@@ -564,7 +507,6 @@ test("the CLI exits nonzero on an unsettled bundle and zero on a settled one", a
   assert.equal(missing.status, 1);
   assert.match(missing.stderr, /refresh bundle is missing elections\.candidate\.json/);
 
-  // Huron's board edited after the only survey, so the walk disagrees with it.
   const moved = await bundle([
     job({ county_id: "huron", source_updated_at: "2026-10-19T08:00:00-04:00", fetched_at: "2026-10-20T13:00:00Z" }),
   ]);
@@ -573,21 +515,17 @@ test("the CLI exits nonzero on an unsettled bundle and zero on a settled one", a
   assert.match(fail.stdout, /BLOCKED huron/);
   assert.match(fail.stderr, /1 of 1 counties .* are not settled enough to publish/);
 
-  // The report form needs no bundle and names what the log does and does not support.
   const report = gate([]);
   assert.equal(report.status, 0, report.stderr);
   assert.match(report.stdout, /seen-once \(2\): adams, huron/);
   assert.match(report.stdout, /1 observation\(s\) in the log/);
 
-  // A quiet window the log cannot support must not be silently rounded down.
   const bad = gate(["--refresh", settled, "--quiet-hours", "nope"]);
   assert.equal(bad.status, 1);
   assert.match(bad.stderr, /--quiet-hours must be a nonnegative number/);
 });
 
 test("the gate CLI refuses a log that would not survive npm run check", async (t) => {
-  // --log takes any file, and this command decides whether to publish from it.
-  // A hand-edited log must stop the gate rather than be read as a timeline.
   const directory = await mkdtemp(join(tmpdir(), "vtrapp-gate-badlog-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
 
@@ -612,7 +550,6 @@ test("the gate CLI refuses a log that would not survive npm run check", async (t
   assert.equal(bad.status, 1);
   assert.match(bad.stderr, /observation 2 is not after the one before it/);
 
-  // The report form and the bundle form read the same log, so both must refuse it.
   const bundle = join(directory, "refresh");
   await mkdir(bundle);
   await writeFile(
@@ -625,8 +562,6 @@ test("the gate CLI refuses a log that would not survive npm run check", async (t
 });
 
 test("gateRefresh rejects a malformed bundle instead of blaming the county", () => {
-  // A job missing a field this gate reads would otherwise come back as the
-  // county being unsettled, which reads as a finding about a board.
   const stamp = "2026-10-12T14:32:40-04:00";
   const log = logOf(["2026-10-18T12:00:00Z", { adams: stamp }]);
   assert.throws(
@@ -645,8 +580,6 @@ test("gateRefresh rejects a malformed bundle instead of blaming the county", () 
     () => gateJobs(log, [{ county_id: "adams", source_updated_at: stamp, fetched_at: "2026-10-20T13:00:00Z" }]),
     /refresh job 1 \(adams\) does not name the vendor election it walked/,
   );
-  // A log with no election names nothing for the job to match, so there is no
-  // comparison to make. Reading it as "no mismatch found" would pass the bundle.
   assert.throws(
     () => gateJobs(
       { ...log, meta: { ...log.meta, election: undefined } },
@@ -657,10 +590,6 @@ test("gateRefresh rejects a malformed bundle instead of blaming the county", () 
 });
 
 test("a settled stamp for the wrong election is a malformed bundle, not a settled county", () => {
-  // The bypass this is here for: settlement compares stamp strings, so a log of
-  // November observations would settle a May bundle whose stamp happens to
-  // match and report it as watched evidence. Two elections' stamps are not
-  // comparable at all, so the bundle fails before any county is evaluated.
   const stamp = "2026-10-12T14:32:40-04:00";
   const log = logOf(
     ["2026-10-14T12:00:00Z", { adams: stamp }],
@@ -673,7 +602,6 @@ test("a settled stamp for the wrong election is a malformed bundle, not a settle
     fetched_at: "2026-10-20T13:00:00Z",
   }];
 
-  // Settled on every other axis: same county, same stamp, a long quiet span.
   assert.equal(assertSettled(log, { countyId: "adams", stamp, observedAt: "2026-10-20T13:00:00Z" }).status, "settled");
   assert.throws(
     () => gateJobs(log, wrongElection),
@@ -682,10 +610,6 @@ test("a settled stamp for the wrong election is a malformed bundle, not a settle
 });
 
 test("the gate validates the log it was handed, not just the one check reads", () => {
-  // `--log <path>` takes any file. A log that never went through npm run check
-  // could be out of order or observing another election, and the settlement
-  // rule would answer from it confidently. Both callers use this function, so
-  // the gate's rules cannot drift weaker than the validator's.
   const ohio = ["adams", "huron"];
   assert.throws(
     () => assertStampLog({ meta: { schema_version: 2 }, observations: [] }, { countyIds: ohio }),
@@ -700,8 +624,6 @@ test("the gate validates the log it was handed, not just the one check reads", (
   const ordered = logOf(["2026-10-14T12:00:00Z", { adams: stamp }], ["2026-10-18T12:00:00Z", { adams: stamp }]);
   assert.equal(assertStampLog(ordered, { countyIds: ohio }), ordered);
 
-  // appendObservation refuses to build these, so a log carrying them was
-  // hand-edited -- exactly the file the gate must not trust.
   const scrambled = { ...ordered, observations: [ordered.observations[1], ordered.observations[0]] };
   assert.throws(() => assertStampLog(scrambled, { countyIds: ohio }), /observation 2 is not after the one before it/);
 
@@ -717,7 +639,5 @@ test("the gate validates the log it was handed, not just the one check reads", (
   };
   assert.throws(() => assertStampLog(foreignCounty, { countyIds: ohio }), /surveyed marion-indiana, which is not an Ohio county/);
 
-  // A county list is required: an optional one is how the gate ends up with a
-  // weaker version of the validator's rules.
   assert.throws(() => assertStampLog(ordered, { countyIds: [] }), /needs the set of counties/);
 });

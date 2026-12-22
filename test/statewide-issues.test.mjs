@@ -9,10 +9,6 @@ import {
   summarizeIssues,
 } from "../scripts/build-statewide-issues.mjs";
 
-// These fixtures exercise the resolver's refusals and its counting, not the
-// cross-county claim. Whether seventy counties actually agree is a question
-// about the population, answered by the generated artifact's own
-// body_present_in field, and no hand-written fixture could stand in for it.
 const issue = (title, { subtitles = [], body = [] } = {}) => ({
   order: 1,
   kind: "issue",
@@ -35,10 +31,6 @@ const election = { id: "2026-11-03-general", statewide_races: [], issues: [{ id:
 const CERTIFIED = ["This proposed amendment would:", "Require photo identification."];
 
 test("keys a statewide issue on its body, not on the heading the county chose", () => {
-  // lorain and tuscarawas fold "Proposed Constitutional Amendment" into the
-  // title where other counties keep it as a subtitle. Measured over all 70
-  // enumerable counties, heading-plus-body agrees in 68 and the body alone
-  // agrees in 70, so the heading cannot be part of the key.
   const asSubtitle = issue("Issue 3", { subtitles: ["Proposed Constitutional Amendment"], body: CERTIFIED });
   const inTitle = issue("3 Proposed Constitutional Amendment", { body: CERTIFIED });
   assert.equal(issueBodyText(asSubtitle), issueBodyText(inTitle));
@@ -46,9 +38,6 @@ test("keys a statewide issue on its body, not on the heading the county chose", 
 });
 
 test("learns the text from counties whose title it reads, then counts every county carrying it", () => {
-  // The whole purpose of the artifact: the title rule reaches 68 counties and
-  // the text it learns reaches 70. A resolver that only counted the counties it
-  // recognized would report the gap as zero and the backstop as pointless.
   const resolved = resolveStatewideIssues({
     election,
     countyIssues: {
@@ -70,8 +59,6 @@ test("learns the text from counties whose title it reads, then counts every coun
 });
 
 test("refuses to emit an issue whose counties disagree about its text", () => {
-  // Averaging a disagreement away would publish one county's wording as the
-  // certified text for the state.
   assert.throws(
     () => resolveStatewideIssues({
       election,
@@ -85,8 +72,6 @@ test("refuses to emit an issue whose counties disagree about its text", () => {
 });
 
 test("refuses a different body from a county whose title does not name the issue", () => {
-  // The title matcher cannot see lorain's real heading shape. Agreement among
-  // only the title-matched counties therefore is not statewide agreement.
   assert.throws(
     () => resolveStatewideIssues({
       election,
@@ -132,8 +117,6 @@ test("refuses to count one county twice when it prints the certified body twice"
 });
 
 test("refuses to guess the text when no county's title names the issue", () => {
-  // Nothing anchors the body to the published issue, so there is nothing to
-  // learn. Picking the most widespread issue text would be a guess.
   assert.throws(
     () => resolveStatewideIssues({
       election,
@@ -144,8 +127,6 @@ test("refuses to guess the text when no county's title names the issue", () => {
 });
 
 test("refuses an issue that resolved to empty ballot text", () => {
-  // A contest the parser read as an issue with no body would otherwise become
-  // an artifact entry that matches every other empty-bodied contest.
   assert.throws(
     () => resolveStatewideIssues({
       election,
@@ -156,8 +137,6 @@ test("refuses an issue that resolved to empty ballot text", () => {
 });
 
 test("summarizes the weakest issue, not the average", () => {
-  // Two issues where one is well covered and one is not must report the one
-  // that is not: an average would hide it.
   const resolved = {
     a: { identified_by_title_in: 70, body_present_in: 70 },
     b: { identified_by_title_in: 12, body_present_in: 40 },
