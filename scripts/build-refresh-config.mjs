@@ -45,6 +45,7 @@
 
 import { readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 
 import { electionDateForRule } from "./build-election-schedule.mjs";
 import { electionIdFromKey, parseArgs } from "./ingest/vtrapp.mjs";
@@ -453,7 +454,7 @@ async function readJson(path) {
   return JSON.parse(await readFile(path, "utf8"));
 }
 
-if (process.argv[1] && import.meta.url === new URL(`file://${process.argv[1]}`).href) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
     const args = parseArgs(process.argv.slice(2));
     const vendorKey = (args.election ?? "").toUpperCase();

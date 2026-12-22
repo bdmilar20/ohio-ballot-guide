@@ -24,6 +24,10 @@ test("scripts still run from a checkout whose path has characters a URL would es
     ["gate-vtrapp.mjs", /observation\(s\) in the log/],
     ["ingest/vtrapp.mjs", /--county is required/],
     ["survey-vtrapp.mjs", /--election is required/],
+    ["build-refresh-config.mjs", /pass --election <vendor key>/],
+    ["check-refresh-config.mjs", /ENOENT/, "no-such-config-directory"],
+    ["project-vtrapp.mjs", /--snapshot is required/],
+    ["refresh-vtrapp.mjs", /--manifest is required/],
     ["verify-tip.mjs", /--tip is required/],
     ["check-links.mjs", /--delay must be a nonnegative number/, "--only=no-cited-url-matches-this", "--delay=fast"],
   ]) {
