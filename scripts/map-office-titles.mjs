@@ -27,7 +27,7 @@ import { readFile } from "node:fs/promises";
 
 import { CONTEST_SURVEY_SCHEMA_VERSION } from "./survey-contests.mjs";
 
-export const OFFICE_TITLE_PATTERNS_SCHEMA_VERSION = 1;
+const OFFICE_TITLE_PATTERNS_SCHEMA_VERSION = 1;
 
 /**
  * Reads the curated pattern file and checks the shape every caller depends on.

@@ -188,7 +188,7 @@ export async function verifyTip({ tip, base = "origin/main", repoRoot = process.
     const test = run("npm", ["test"], { cwd: worktree });
     record(STEPS[6], test.ok, testDetail(test));
 
-    return { results, sha, output: { check, test } };
+    return { results, sha };
   } finally {
     // Remove the worktree through git so its administrative entry goes too; a
     // plain delete leaves the parent repository listing a path that is gone.

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 
-export const CANDIDATE_FACTS_SCHEMA_VERSION = 1;
+const CANDIDATE_FACTS_SCHEMA_VERSION = 1;
 
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 const SHA256_PATTERN = /^[0-9a-f]{64}$/;

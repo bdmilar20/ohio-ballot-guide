@@ -16,7 +16,7 @@ export const OHIO_SCHEDULE_RULES = new Set([
   "ohio-general",
 ]);
 
-export const STATUTORY_SOURCES = [
+const STATUTORY_SOURCES = [
   {
     fields: ["date", "schedule_rule"],
     url: "https://codes.ohio.gov/ohio-revised-code/section-3501.01",
@@ -77,17 +77,17 @@ function lastWeekday(year, month, weekday) {
   return addDays(last, -((last.getUTCDay() - weekday + 7) % 7));
 }
 
-export function firstTuesdayAfterFirstMonday(year, month) {
+function firstTuesdayAfterFirstMonday(year, month) {
   assertYear(year);
   return toIso(addDays(nthWeekday(year, month, 1, 1), 1));
 }
 
-export function thirdTuesdayAfterFirstMonday(year, month) {
+function thirdTuesdayAfterFirstMonday(year, month) {
   assertYear(year);
   return toIso(addDays(nthWeekday(year, month, 1, 1), 15));
 }
 
-export function isPresidentialElectionYear(year) {
+function isPresidentialElectionYear(year) {
   assertYear(year);
   return year % 4 === 0;
 }
@@ -100,7 +100,7 @@ function fixedHoliday(holidays, year, month, day) {
   if (holiday.getUTCDay() === 0) holidays.add(toIso(addDays(holiday, 1)));
 }
 
-export function ohioLegalHolidays(year) {
+function ohioLegalHolidays(year) {
   assertYear(year);
   const holidays = new Set();
 
@@ -135,7 +135,7 @@ export function registrationDeadline(electionDate, { additionalClosedDates = [] 
   return toIso(deadline);
 }
 
-export function earlyVotingEnd(electionDate) {
+function earlyVotingEnd(electionDate) {
   let date = addDays(fromIso(electionDate), -1);
   while (date.getUTCDay() !== 0) date = addDays(date, -1);
   return toIso(date);

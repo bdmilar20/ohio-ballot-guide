@@ -42,7 +42,7 @@ const ENTITIES = {
   "&gt;": ">",
 };
 
-export function decodeEntities(value) {
+function decodeEntities(value) {
   return value
     .replace(/&(nbsp|amp|quot|#39|apos|lt|gt);/g, (match) => ENTITIES[match])
     .replace(/&#(\d+);/g, (_, code) => String.fromCodePoint(Number(code)))
@@ -161,7 +161,6 @@ function selectOptions(html, name) {
 export function parseListing(html) {
   const stamp = html.match(/Election data last updated:\s*([^<]+)/i)?.[1]?.trim() ?? null;
   return {
-    notCustomer: NOT_A_CUSTOMER.test(html),
     sourceUpdatedAt: stamp ? parseVendorTimestamp(stamp) : null,
     sourceUpdatedRaw: stamp,
     // The leading option is the "Select an Election Date" prompt, not an election.
@@ -253,9 +252,9 @@ export function parsePrecincts(html) {
     // The *stored* id stays the PDF link's value verbatim; only agreement folds.
     const precinctId = pdfParams.get("prsid");
     const identity = [
-      { name: "prsid", pdf: precinctId, accessible: accessibleParams.get("prsid"), foldCase: true },
-      { name: "election", pdf: pdfParams.get("elect"), accessible: accessibleParams.get("elec"), foldCase: true },
-      { name: "style", pdf: pdfParams.get("bpty"), accessible: accessibleParams.get("bpty"), foldCase: true },
+      { name: "prsid", pdf: precinctId, accessible: accessibleParams.get("prsid") },
+      { name: "election", pdf: pdfParams.get("elect"), accessible: accessibleParams.get("elec") },
+      { name: "style", pdf: pdfParams.get("bpty"), accessible: accessibleParams.get("bpty") },
     ];
     const rowText = cells.map((cell) => cell.text);
     const absent = identity.filter((field) => !field.pdf || !field.accessible).map((field) => field.name);
@@ -263,9 +262,9 @@ export function parsePrecincts(html) {
       skipped.push({ row: rowText, reason: `the ballot links are missing ${absent.join(", ")}` });
       continue;
     }
-    const agrees = (field) =>
-      field.foldCase ? field.pdf.toLowerCase() === field.accessible.toLowerCase() : field.pdf === field.accessible;
-    const disagree = identity.filter((field) => !agrees(field)).map((field) => field.name);
+    const disagree = identity
+      .filter((field) => field.pdf.toLowerCase() !== field.accessible.toLowerCase())
+      .map((field) => field.name);
     if (disagree.length > 0) {
       skipped.push({ row: rowText, reason: `the two ballot links disagree on ${disagree.join(", ")}` });
       continue;
@@ -654,7 +653,7 @@ async function recheckSelectedStamp({ client, listing, countyId, electionKey, ex
   requireSameStamp(countyId, expected, selected.response.body, where);
 }
 
-export async function openCountyListing({ client, countyId, electionKey }) {
+async function openCountyListing({ client, countyId, electionKey }) {
   const slug = vendorSlug(countyId);
   const listing = listingUrl(slug, client.base);
   const first = await client.request(listing);

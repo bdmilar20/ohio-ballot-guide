@@ -31,7 +31,7 @@ import { assertSettled, assertStampLog, DEFAULT_QUIET_HOURS, settlement } from "
 
 const STATUS_ORDER = ["settled", "unsettled", "moving", "seen-once", "unobserved", "inconsistent"];
 
-export function formatSettlement(counties) {
+function formatSettlement(counties) {
   const byStatus = new Map(STATUS_ORDER.map((status) => [status, []]));
   for (const result of Object.values(counties)) {
     if (!byStatus.has(result.status)) byStatus.set(result.status, []);

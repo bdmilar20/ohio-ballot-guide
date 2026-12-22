@@ -62,7 +62,6 @@ test("the placeholder really is the short body the survey recorded", async () =>
 
 test("reads the election list and drops the prompt option", async () => {
   const listing = parseListing(await fixture("adams-listing"));
-  assert.equal(listing.notCustomer, false);
   assert.equal(listing.elections.length, 24);
   assert.deepEqual(listing.elections[0], { value: "20261103G", text: "11/3/2026 General Election" });
   assert.ok(!listing.elections.some((option) => option.value === "NONE"));
@@ -577,6 +576,7 @@ test("anchors the source stamp after selecting the requested election", async ()
     stampAfterReselect: selectedStamp,
   };
   const { snapshot } = await runCounty(overrides);
+  assert.equal(snapshot.source.source_updated_at, "2026-09-30T08:14:14-04:00");
 
   const vendor = fakeVendor({
     ...overrides,
@@ -590,7 +590,6 @@ test("anchors the source stamp after selecting the requested election", async ()
   });
   assert.equal(read.source_updated_at, "2026-09-30T08:14:14-04:00");
   assert.deepEqual(read.contests.map(({ title }) => title), ["For Mayor"]);
-  assert.equal(snapshot.source.source_updated_at, "2026-09-30T08:14:14-04:00");
 });
 
 test("refuses an enumeration that produced no ballots", async () => {

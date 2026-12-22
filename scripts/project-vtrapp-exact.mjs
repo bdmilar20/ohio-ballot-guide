@@ -13,7 +13,7 @@ function comparable(value) {
   return value.normalize("NFKC").trim().replace(/\s+/g, " ").toUpperCase();
 }
 
-export function catalogOfficeLabeller(offices, { allowedTitles }) {
+function catalogOfficeLabeller(offices, { allowedTitles }) {
   invariant(offices && typeof offices === "object" && !Array.isArray(offices), "office catalog must be an object");
   invariant(allowedTitles instanceof Set, "catalog office labeller needs measured titles");
   const byTitle = new Map();
