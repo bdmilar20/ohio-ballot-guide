@@ -327,6 +327,7 @@ async function expectUnavailable(page) {
   await expect(page.locator("#hero-election-date")).toHaveText("Election date unavailable");
   await expect(page.locator("#coverage-summary")).toHaveText("Coverage is unavailable right now.");
   await expect(page.locator("#date-card")).toBeHidden();
+  await expect(page.getByText("Data last reviewed")).toBeHidden();
   await expect(page.locator("#location-form button[type='submit']")).toBeDisabled();
   await expect(page.locator("[data-location]:enabled")).toHaveCount(0);
   await expect(page.locator("#results")).toBeHidden();
@@ -360,6 +361,20 @@ const INCOMPLETE_DATA = [
   ["no county coverage", "elections", (body) => delete body.elections[0].counties.adams.coverage],
   ["an unnamed county", "locations", (body) => delete body.counties.adams.name],
   ["an insecure board link", "county-boards", (body) => (body.counties.adams = "http://example.com/")],
+  ["a county dropped from a split ZIP", "locations", (body) => {
+    body.zips["43235"].county_ids = body.zips["43235"].county_ids.filter((id) => id !== "delaware");
+  }],
+  ["a ZIP code missing", "locations", (body) => delete body.zips["45693"]],
+  ["a place missing", "locations", (body) => delete body.places.cleveland],
+  ["no coverage status", "elections", (body) => delete body.elections[0].counties.cuyahoga.coverage.status],
+  ["an unknown coverage method", "elections", (body) => (body.elections[0].counties.adams.coverage.method = "guess")],
+  ["no precinct-specific count", "elections", (body) => delete body.elections[0].counties.adams.coverage.precinct_specific_races],
+  ["an error in place of offices", "offices", (body) => (body.offices = { error: "unavailable" })],
+  ["an insecure contest source", "elections", (body) => {
+    body.elections[0].counties.adams.races[0].source_url = "http://example.com/";
+  }],
+  ["an undated contest", "elections", (body) => delete body.elections[0].statewide_races[0].last_verified],
+  ["an unreadable election date", "elections", (body) => (body.elections[0].date = "")],
 ];
 
 for (const [label, file, change] of INCOMPLETE_DATA) {
@@ -390,19 +405,69 @@ test("each search replaces everything the previous county showed", async ({ page
     }
     await expect(page.locator("#county-options button")).toHaveCount(choices ? 2 : 0);
   }
+  await search(page, "43235");
+  await search(page, "Atlantis");
+  await expect(page.locator("#county-choice-prompt")).toBeEmpty();
   monitor.assertClean();
 });
 
 test("a search that fails part way hides the earlier county and stops searching", async ({ page, baseURL }) => {
   await preparePage(page, baseURL);
-  await serveChanged(page, "elections", (body) => {
-    body.elections[0].counties.adams.races[0].source_url = "http://example.com/";
-  });
   await openGuide(page);
 
   await search(page, "Cleveland");
   await expect(page.locator("#local-title")).toHaveText("Cuyahoga County ballot content");
+  await page.evaluate(() => document.querySelector("#race-template").content.firstElementChild.remove());
   await search(page, "45693");
 
   await expectUnavailable(page);
+});
+
+for (const query of ["constructor", "__proto__"]) {
+  test(`searching ${query} is an unknown place and later searches still work`, async ({ page, baseURL }) => {
+    const monitor = await preparePage(page, baseURL);
+    await openGuide(page);
+
+    await search(page, query);
+    await expect(page.locator("#result-kicker")).toHaveText("Statewide guide");
+    await page.reload();
+    await expect(page.locator("#result-kicker")).toHaveText("Statewide guide");
+    await search(page, "45693");
+
+    await expect(page.locator("#local-title")).toHaveText("Adams County ballot content");
+    monitor.assertClean();
+  });
+}
+
+test("a browser that refuses to rewrite the address keeps searching", async ({ page, baseURL }) => {
+  await preparePage(page, baseURL);
+  await openGuide(page);
+  await page.evaluate(() => {
+    window.history.replaceState = () => {
+      throw new DOMException("Too many calls", "SecurityError");
+    };
+  });
+
+  await search(page, "Cleveland");
+  await search(page, "45693");
+
+  await expect(page.locator("#local-title")).toHaveText("Adams County ballot content");
+  await expect(page.locator("#location-form button[type='submit']")).toBeEnabled();
+});
+
+test("the review date shown is the one in the data", async ({ page, baseURL }) => {
+  await preparePage(page, baseURL);
+  await serveChanged(page, "elections", (body) => (body.meta.last_reviewed = "2026-10-20"));
+  await openGuide(page);
+
+  await expect(page.getByText("Data last reviewed")).toHaveText("Data last reviewed October 20, 2026.");
+});
+
+test("an empty election list ends the coverage loading text", async ({ page, baseURL }) => {
+  await preparePage(page, baseURL);
+  await serveChanged(page, "elections", (body) => (body.elections = []));
+  await page.goto("/");
+
+  await expect(page.locator("#hero-election-date")).toHaveText("No upcoming election published");
+  await expect(page.locator("#coverage-summary")).toHaveText("No upcoming election data is published yet.");
 });

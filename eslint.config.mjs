@@ -73,6 +73,7 @@ export default [
     files: [
       "app.js",
       "src/lookup.mjs",
+      "src/data-rules.mjs",
       "src/exact-ballot.mjs",
       "src/timer.mjs",
     ],

@@ -641,3 +641,9 @@ test("partitions candidate lists that have no write-ins", () => {
   assert.equal(onBallot.length, 2);
   assert.deepEqual(writeIn, []);
 });
+
+test("a typed word that only names a built-in object property is not a location", () => {
+  for (const query of ["constructor", "__proto__", "toString"]) {
+    assert.equal(resolveLocation(query, { zips: {}, places: {} }), null);
+  }
+});

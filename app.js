@@ -17,6 +17,7 @@ import {
   sourceLabel,
   upcomingElections,
 } from "./src/lookup.mjs?v=20261021";
+import { assertElectionContent, assertGuideData } from "./src/data-rules.mjs";
 import { scheduleTimeout } from "./src/timer.mjs";
 
 const OFFICIAL_VOTING_SCHEDULE_URL =
@@ -82,7 +83,11 @@ let activeQuery = "";
 
 function replaceGuideUrl(query, countyId = null) {
   const search = guideSearch({ query, countyId });
-  window.history.replaceState(null, "", `${window.location.pathname}${search}`);
+  try {
+    window.history.replaceState(null, "", `${window.location.pathname}${search}`);
+  } catch (error) {
+    console.warn(error);
+  }
 }
 
 function displayDate(value, options = {}) {
@@ -409,6 +414,7 @@ function showCountyResource(countyId) {
 function clearCounty() {
   for (const node of [
     coverageNotice,
+    countyChoicePrompt,
     countyOptions,
     countyResourceLabel,
     localTitle,
@@ -565,6 +571,7 @@ function showFailure(error) {
   setControlsDisabled(true);
   results.hidden = true;
   dateCard.hidden = true;
+  reviewDate.parentElement.hidden = true;
   heroElectionDate.textContent = "Election date unavailable";
   coverageSummary.textContent = "Coverage is unavailable right now.";
   dataStatus.hidden = false;
@@ -577,31 +584,6 @@ function orFail(action) {
     action();
   } catch (error) {
     showFailure(error);
-  }
-}
-
-function isHttpsUrl(value) {
-  return URL.canParse(value) && new URL(value).protocol === "https:";
-}
-
-function assertCompleteData() {
-  const require = (complete) => {
-    if (!complete) throw new Error("Election data is incomplete");
-  };
-  const { zips, places, counties } = locations;
-  require([zips, places, offices].every((map) => Object.keys(map ?? {}).length > 0));
-  require(data.meta?.last_reviewed && locations.meta?.counts);
-  for (const { county_ids: countyIds } of [...Object.values(zips), ...Object.values(places)]) {
-    require(countyIds?.length > 0);
-    require(countyIds.every((id) => counties?.[id]?.name && isHttpsUrl(countyBoards?.[id])));
-  }
-  if (!activeElection) return;
-  const { name, polls, early_voting_end, registration_deadline, official_info_url } = activeElection;
-  require(name && polls?.open && polls.close && early_voting_end && registration_deadline);
-  require(isHttpsUrl(official_info_url));
-  for (const id of countiesWithContests(activeElection)) {
-    const { coverage } = activeElection.counties[id];
-    require(counties[id]?.name && coverage?.scope && coverage.summary && isHttpsUrl(coverage.source_url));
   }
 }
 
@@ -653,13 +635,16 @@ try {
     loadJson("./data/offices.json").then(({ offices: entries }) => entries),
     loadJson("./data/county-boards.json").then(({ counties }) => counties),
   ]);
+  assertGuideData({ data, locations, offices, countyBoards });
   scheduledElections = upcomingElections(data.elections);
   activeElection = scheduledElections[0];
-  assertCompleteData();
+  for (const election of scheduledElections) assertElectionContent(election, locations, offices);
   reviewDate.textContent = displayDate(data.meta.last_reviewed);
+  reviewDate.parentElement.hidden = false;
 
   if (!activeElection) {
     heroElectionDate.textContent = "No upcoming election published";
+    coverageSummary.textContent = "No upcoming election data is published yet.";
     const scheduleLink = document.createElement("a");
     setHttpsHref(scheduleLink, OFFICIAL_VOTING_SCHEDULE_URL);
     scheduleLink.target = "_blank";

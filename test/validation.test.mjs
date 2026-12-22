@@ -974,3 +974,13 @@ test("validator rejects a survey whose local office titles do not account for it
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /but its titles account for/);
 });
+
+test("a contest pointing at a built-in object property is not an office", async (t) => {
+  const result = await validateFixture(t, {
+    elections: (data) => {
+      data.elections[0].statewide_races[0].office_id = "constructor";
+    },
+  });
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /references unknown office constructor/);
+});
