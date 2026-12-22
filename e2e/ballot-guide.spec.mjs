@@ -375,7 +375,13 @@ const INCOMPLETE_DATA = [
   }],
   ["an undated contest", "elections", (body) => delete body.elections[0].counties.hamilton.races[0].last_verified],
   ["a recorded county count that disagrees", "locations", (body) => (body.zips["43016"].county_count = 4)],
-  ["a recorded count missing", "locations", (body) => (body.meta.county_counts_recorded = true)],
+  ["a recorded count missing", "locations", (body) => delete body.zips["43016"].county_count],
+  ["Columbus missing Delaware", "locations", ({ places }) => {
+    places.columbus.county_ids = places.columbus.county_ids.filter((id) => id !== "delaware");
+  }],
+  ["ZIP 43016 missing Delaware", "locations", ({ zips }) => {
+    zips["43016"].county_ids = zips["43016"].county_ids.filter((id) => id !== "delaware");
+  }],
   ["projection details without a method", "elections", (body) => delete body.elections[0].counties.adams.coverage.method],
   ["a blank office summary", "offices", (body) => (Object.values(body.offices)[0].summary = "  ")],
   ["a blank candidate name", "elections", (body) => (body.elections[0].counties.hamilton.races[0].candidates[0].name = " ")],
@@ -521,4 +527,79 @@ test("a blocked clipboard never points at a stale address bar", async ({ page, b
   await copyWithRefusedAddress(page, "blocked");
 
   await expect(page.locator("#copy-link")).toHaveText("Copy link to this guide");
+});
+
+for (const mode of ["blocked", "delayed"]) {
+  test(`changing guides discards ${mode} clipboard feedback when history is refused`, async ({ page, baseURL }) => {
+    await preparePage(page, baseURL);
+    await openGuide(page, "/?q=Cleveland");
+    await page.clock.pauseAt(new Date(POPULATED_TIME.getTime() + 1000));
+    await page.evaluate((mode) => {
+      Object.defineProperty(navigator, "clipboard", {
+        value: {
+          writeText: () => new Promise((resolve, reject) => {
+            if (mode === "blocked") reject(new Error("Clipboard blocked"));
+            else window.finishCopy = resolve;
+          }),
+        },
+      });
+      window.history.replaceState = () => {
+        throw new DOMException("Too many calls", "SecurityError");
+      };
+    }, mode);
+    await page.click("#copy-link");
+    if (mode === "blocked") await expect(page.locator("#copy-link")).toHaveText("Copy the address bar link");
+    await search(page, "45693");
+    if (mode === "delayed") await page.evaluate(() => window.finishCopy());
+
+    await expect(page).toHaveURL(/\?q=Cleveland&county=cuyahoga$/);
+    await expect(page.locator("#local-title")).toHaveText("Adams County ballot content");
+    expect(await page.locator("#copy-link").textContent()).toBe("Copy link to this guide");
+  });
+}
+
+test("an earlier copy timer cannot clear fresh feedback", async ({ page, baseURL }) => {
+  await preparePage(page, baseURL);
+  await openGuide(page, "/?q=Cleveland");
+  await page.clock.pauseAt(new Date(POPULATED_TIME.getTime() + 1000));
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, "clipboard", { value: { writeText: async () => {} } });
+  });
+  await page.click("#copy-link");
+  await expect(page.locator("#copy-link")).toHaveText("Link copied");
+  await page.clock.fastForward(2000);
+  await search(page, "45693");
+  await page.click("#copy-link");
+  await page.clock.fastForward(2000);
+  await expect(page.locator("#copy-link")).toHaveText("Link copied");
+  await page.clock.fastForward(2000);
+  await expect(page.locator("#copy-link")).toHaveText("Copy link to this guide");
+});
+
+test("a schedule-only link keeps the selected county when copied and reopened", async ({ page, baseURL }) => {
+  await preparePage(page, baseURL, SCHEDULE_ONLY_TIME);
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "clipboard", { value: { writeText: async (url) => (window.copied = url) } });
+  });
+  await openGuide(page, "/?q=Columbus");
+  await page.locator("#county-options button", { hasText: "Delaware County" }).click();
+  await page.click("#copy-link");
+  const copied = await page.evaluate(() => window.copied);
+  expect(copied).toBe(`${baseURL}/?q=Columbus&county=delaware`);
+  await openGuide(page, copied);
+  await expect(page.locator("#county-resource-label")).toHaveText("Delaware County election office");
+  await page.click("#copy-link");
+  expect(await page.evaluate(() => window.copied)).toBe(copied);
+});
+
+test("copy preserves a double-slash path and drops the old search and fragment", async ({ page, baseURL }) => {
+  await preparePage(page, baseURL);
+  await openGuide(page);
+  await page.evaluate(() => {
+    window.history.replaceState(null, "", `${window.location.origin}//index.html?old#fragment`);
+    Object.defineProperty(navigator, "clipboard", { value: { writeText: async (url) => (window.copied = url) } });
+  });
+  await search(page, "45693");
+  await page.click("#copy-link");
+  expect(await page.evaluate(() => window.copied)).toBe(`${baseURL}//index.html?q=45693&county=adams`);
 });

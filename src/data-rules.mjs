@@ -40,22 +40,18 @@ export function assertHttpsUrl(value, label) {
   ensure(URL.canParse(value) && new URL(value).protocol === "https:", `${label} must use HTTPS`);
 }
 
-function assertCountyList(countyIds, counties, label) {
+function assertCountyList({ county_ids: countyIds, county_count: countyCount }, counties, label) {
   ensure(Array.isArray(countyIds) && countyIds.length > 0, `${label} needs at least one county`);
   ensure(new Set(countyIds).size === countyIds.length, `${label} repeats a county`);
   for (const countyId of countyIds) {
     ensure(Object.hasOwn(counties, countyId), `${label} references unknown county ${countyId}`);
   }
-}
-
-function assertCountyCount(location, recorded, label) {
-  if (!recorded && location.county_count === undefined) return;
-  ensure(location.county_count === location.county_ids.length, `${label} county count disagrees with its counties`);
+  ensure(countyCount === countyIds.length, `${label} county count disagrees with its counties`);
 }
 
 function assertZip(zip, location, counties) {
   ensure(ZIP_PATTERN.test(zip), `${zip} is not a five-digit ZIP code`);
-  assertCountyList(location.county_ids, counties, `ZIP ${zip}`);
+  assertCountyList(location, counties, `ZIP ${zip}`);
   ensure(ORDER_BASES.has(location.order_basis), `ZIP ${zip} has an invalid order basis`);
   ensure(
     (location.county_ids.length === 1) === (location.order_basis === "single-county"),
@@ -67,7 +63,7 @@ function assertPlace(key, place, counties) {
   ensure(normalizeQuery(key) === key, `place key ${key} must be query-normalized`);
   ensure(!ZIP_PATTERN.test(key), `place key ${key} would shadow a ZIP lookup`);
   ensureText(place.display_name, `place ${key} needs a display name`);
-  assertCountyList(place.county_ids, counties, `place ${key}`);
+  assertCountyList(place, counties, `place ${key}`);
 }
 
 function assertMapCounts({ meta, counties, zips, places }) {
@@ -125,6 +121,7 @@ function assertIssue(issue) {
   if (issue.choices !== undefined) {
     ensure(Array.isArray(issue.choices) && issue.choices.length > 0, `${issue.id}.choices must be a nonempty array`);
     ensure(issue.choices.every((choice) => typeof choice === "string" && choice.trim()), `${issue.id} has an empty choice`);
+    ensure(new Set(issue.choices.map((choice) => choice.trim())).size >= 2, `${issue.id} needs at least two distinct choices`);
   }
   assertHttpsUrl(issue.source_url, `${issue.id}.source_url`);
   assertDate(issue.last_verified, `${issue.id}.last_verified`);
@@ -141,7 +138,10 @@ function assertElection(election) {
   ensureText(election.polls.close, `${election.id} needs poll hours`);
   ensure(Array.isArray(election.statewide_races), `${election.id}.statewide_races must be an array`);
   ensure(Array.isArray(election.issues), `${election.id}.issues must be an array`);
-  ensure(typeof election.counties === "object" && election.counties, `${election.id}.counties must be an object`);
+  ensure(
+    election.counties && typeof election.counties === "object" && !Array.isArray(election.counties),
+    `${election.id}.counties must be an object`,
+  );
 }
 
 function assertCounty(countyId, county, counties) {
@@ -192,9 +192,10 @@ export function assertGuideData({ data, locations, offices, countyBoards }) {
   ensureList(data.elections, "elections must be an array");
   for (const election of data.elections) assertDate(election.date, `${election.id}.date`);
 
-  const { meta, counties, zips, places } = locations;
+  const { counties, zips, places } = locations;
   for (const [name, map] of Object.entries({ counties, zips, places, offices })) {
-    ensure(Object.keys(map ?? {}).length > 0, `${name} is missing or empty`);
+    ensure(map && typeof map === "object" && !Array.isArray(map), `${name} must be an object`);
+    ensure(Object.keys(map).length > 0, `${name} is missing or empty`);
   }
   assertOhioCounties(counties);
   for (const [countyId, county] of Object.entries(counties)) {
@@ -202,15 +203,8 @@ export function assertGuideData({ data, locations, offices, countyBoards }) {
     assertHttpsUrl(countyBoards?.[countyId], `${countyId} board URL`);
   }
   for (const [officeId, office] of Object.entries(offices)) assertOffice(officeId, office);
-  const recorded = meta?.county_counts_recorded === true;
-  for (const [zip, location] of Object.entries(zips)) {
-    assertZip(zip, location, counties);
-    assertCountyCount(location, recorded, `ZIP ${zip}`);
-  }
-  for (const [key, place] of Object.entries(places)) {
-    assertPlace(key, place, counties);
-    assertCountyCount(place, recorded, `place ${key}`);
-  }
+  for (const [zip, location] of Object.entries(zips)) assertZip(zip, location, counties);
+  for (const [key, place] of Object.entries(places)) assertPlace(key, place, counties);
   assertMapCounts(locations);
 }
 

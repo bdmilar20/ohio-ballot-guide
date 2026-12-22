@@ -57,6 +57,7 @@ const issuesContainer = document.querySelector("#issues");
 const raceTemplate = document.querySelector("#race-template");
 const newSearch = document.querySelector("#new-search");
 const copyLink = document.querySelector("#copy-link");
+const COPY_LINK_LABEL = copyLink.textContent;
 const reviewDate = document.querySelector("#review-date");
 const coverageSummary = document.querySelector("#coverage-summary");
 const heroElectionDate = document.querySelector("#hero-election-date");
@@ -81,10 +82,15 @@ let activeElection;
 let scheduledElections = [];
 let activeQuery = "";
 let guideAddress = "";
+let copyVersion = 0;
 
 function replaceGuideUrl(query, countyId = null) {
-  const search = guideSearch({ query, countyId });
-  guideAddress = new URL(`${window.location.pathname}${search}`, window.location.origin).href;
+  copyVersion += 1;
+  copyLink.textContent = COPY_LINK_LABEL;
+  const url = new URL(window.location.href);
+  url.search = guideSearch({ query, countyId });
+  url.hash = "";
+  guideAddress = url.href;
   try {
     window.history.replaceState(null, "", guideAddress);
   } catch (error) {
@@ -403,6 +409,7 @@ function renderBallotCoverage(countyId = null) {
 }
 
 function showCountyResource(countyId) {
+  replaceGuideUrl(activeQuery, countyId);
   const county = locations.counties[countyId];
   countyResourceLabel.textContent = `${county.name} election office`;
   setHttpsHref(countyBoardLink, countyBoards[countyId]);
@@ -437,7 +444,6 @@ function clearCounty() {
 
 function showCounty(countyId) {
   const county = locations.counties[countyId];
-  replaceGuideUrl(activeQuery, countyId);
   renderBallotCoverage(countyId);
   const countyElection = activeElection.counties[countyId];
   const races = racesForCounty(countyId, activeElection.counties);
@@ -603,18 +609,20 @@ for (const quickPick of quickPicks) {
   });
 }
 
-const COPY_LINK_LABEL = copyLink.textContent;
-
 copyLink.addEventListener("click", async () => {
+  const version = ++copyVersion;
+  copyLink.textContent = COPY_LINK_LABEL;
+  let feedback = "Link copied";
   try {
     await navigator.clipboard.writeText(guideAddress);
-    copyLink.textContent = "Link copied";
   } catch {
     if (window.location.href.split("#")[0] !== guideAddress) return;
-    copyLink.textContent = "Copy the address bar link";
+    feedback = "Copy the address bar link";
   }
+  if (version !== copyVersion) return;
+  copyLink.textContent = feedback;
   scheduleTimeout(() => {
-    copyLink.textContent = COPY_LINK_LABEL;
+    if (version === copyVersion) copyLink.textContent = COPY_LINK_LABEL;
   }, 4000);
 });
 
