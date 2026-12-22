@@ -6,10 +6,10 @@ import {
   assertEnumeration,
   classifyCountyResponse,
   createVendorClient,
+  delayFlag,
   electionIdFromKey,
   hiddenFields,
   listingUrl,
-  nonnegativeFlag,
   parseArgs,
   parseListing,
   parsePrecincts,
@@ -425,7 +425,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       }
     }
 
-    const delayMs = nonnegativeFlag("delay", args.delay ?? 600, "number of milliseconds");
+    const delayMs = delayFlag("delay", args.delay ?? 600);
     const client = createVendorClient({ delayMs });
     const survey = await surveyVtrapp({
       countyIds,

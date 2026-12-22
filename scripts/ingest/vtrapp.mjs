@@ -354,6 +354,8 @@ export function hiddenFields(html) {
 
 const USER_AGENT = "Mozilla/5.0 (compatible; ohio-ballot-guide/0.1; manual ingest)";
 
+const LONGEST_TIMER_MS = 2 ** 31 - 1;
+
 export class VendorTransportError extends Error {
   constructor(url, cause, { attempts = 1 } = {}) {
     const retried = attempts > 1 ? ` after ${attempts} attempts` : "";
@@ -681,7 +683,9 @@ export function parseArgs(argv) {
     const separator = argument.indexOf("=");
     const flag = separator === -1 ? argument : argument.slice(0, separator);
     const value = separator === -1 ? argv[++index] : argument.slice(separator + 1);
-    if (value === undefined) throw new Error(`${flag} needs a value`);
+    if (value === undefined || (separator === -1 && value.startsWith("--"))) {
+      throw new Error(`${flag} needs a value; write ${flag}=<value> when the value begins with --`);
+    }
     args[flag.slice(2)] = value;
   }
   return args;
@@ -693,6 +697,15 @@ export function nonnegativeFlag(flag, value, kind = "number") {
     throw new Error(`--${flag} must be a nonnegative ${kind}, not ${JSON.stringify(value)}`);
   }
   return number;
+}
+
+export function delayFlag(flag, value, { longestMultiple = 1 } = {}) {
+  const milliseconds = nonnegativeFlag(flag, value, "number of milliseconds");
+  const limit = Math.floor(LONGEST_TIMER_MS / longestMultiple);
+  if (milliseconds > limit) {
+    throw new Error(`--${flag} must be at most ${limit} milliseconds, not ${JSON.stringify(value)}`);
+  }
+  return milliseconds;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

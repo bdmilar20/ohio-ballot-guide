@@ -8,6 +8,7 @@ import {
   ballotId,
   classifyCountyResponse,
   createVendorClient,
+  delayFlag,
   electionIdFromKey,
   extractElement,
   ingestCounty,
@@ -490,6 +491,13 @@ test("refuses a listing with no update stamp, because age cannot be reported", a
   );
 });
 
+test("refuses a delay that Node would shorten to one millisecond", () => {
+  assert.equal(delayFlag("delay", "2147483647"), 2147483647);
+  assert.throws(() => delayFlag("delay", "2147483648"), /--delay must be at most 2147483647 milliseconds/);
+  assert.equal(delayFlag("delay", "536870911", { longestMultiple: 4 }), 536870911);
+  assert.throws(() => delayFlag("delay", "536870912", { longestMultiple: 4 }), /at most 536870911 milliseconds/);
+});
+
 test("anchors the source stamp after selecting the requested election", async () => {
   const selectedStamp = "09/30/26 08:14:14 AM";
   const overrides = {
@@ -780,6 +788,9 @@ test("parses CLI flags without truncating a value that contains an equals sign",
   assert.deepEqual(parseArgs(["--out=a=b.json"]), { out: "a=b.json" });
   assert.throws(() => parseArgs(["county"]), /Unexpected argument: county/);
   assert.throws(() => parseArgs(["--county"]), /--county needs a value/);
+  assert.throws(() => parseArgs(["--save", "--only=boe.ohio.gov"]), /--save needs a value/);
+  assert.throws(() => parseArgs(["--save", "--only", "boe.ohio.gov"]), /--save needs a value/);
+  assert.deepEqual(parseArgs(["--save=--only", "--delay", "-1"]), { save: "--only", delay: "-1" });
 });
 
 test("reports the ballot's age in hours so staleness is a visible decision", async () => {

@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
-import { nonnegativeFlag, parseArgs } from "./ingest/vtrapp.mjs";
+import { delayFlag, parseArgs } from "./ingest/vtrapp.mjs";
 
 const CHROME_CANDIDATES = [
   process.env.CHROME_PATH,
@@ -306,13 +306,15 @@ async function describe(client) {
   }
 }
 
+const RETRY_PAUSE_MULTIPLE = 4;
+
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function probe(client, url, pause) {
   let attempt = await probeOnce(client, url);
   let page = attempt.response?.mimeType?.startsWith("text/html") ? await describe(client) : {};
   if (isRetryableStatus(attempt.response?.status)) {
-    await sleep(Math.max(pause, 1000) * 4);
+    await sleep(Math.max(pause, 1000) * RETRY_PAUSE_MULTIPLE);
     attempt = await probeOnce(client, url);
     page = attempt.response?.mimeType?.startsWith("text/html") ? await describe(client) : {};
   }
@@ -373,8 +375,8 @@ function describeResult(result, controlProbe) {
 
 async function main(argv) {
   const { delay = 1200, "slow-delay": slowDelay = 2500, only, save: saveDir } = parseArgs(argv);
-  const delayMs = nonnegativeFlag("delay", delay, "number of milliseconds");
-  const slowDelayMs = nonnegativeFlag("slow-delay", slowDelay, "number of milliseconds");
+  const delayMs = delayFlag("delay", delay, { longestMultiple: RETRY_PAUSE_MULTIPLE });
+  const slowDelayMs = delayFlag("slow-delay", slowDelay, { longestMultiple: RETRY_PAUSE_MULTIPLE });
 
   const root = new URL("..", import.meta.url);
   const read = async (name) => JSON.parse(await readFile(new URL(`data/${name}`, root), "utf8"));

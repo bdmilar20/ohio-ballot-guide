@@ -215,6 +215,18 @@ test("finds Chrome by executable access, not by list order", async () => {
   assert.equal(await findChrome(["/tmp", "/bin/sh"]), "/bin/sh");
 });
 
+test("refuses a pause whose fourfold retry would overflow the timer", () => {
+  for (const flag of ["--delay", "--slow-delay"]) {
+    const run = spawnSync(
+      process.execPath,
+      [join(projectRoot, "scripts", "check-links.mjs"), "--only=no-cited-url-matches-this", `${flag}=536870912`],
+      { encoding: "utf8" },
+    );
+    assert.equal(run.status, 1);
+    assert.match(run.stderr, new RegExp(`${flag} must be at most 536870911 milliseconds`));
+  }
+});
+
 test("refuses a pause it cannot read instead of dropping the pacing", () => {
   for (const flag of ["--delay", "--slow-delay"]) {
     for (const value of ["fast", "", "  ", "-1"]) {
