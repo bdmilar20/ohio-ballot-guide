@@ -28,6 +28,9 @@ class GitCheck(unittest.TestCase):
             "git -c remote.origin.mirror push", "git reset --hard>/dev/null", "git &>log push --mirror",
             "git push 2>/dev/null --mirror", "git push >log -f", "true;>log git push -f", "sudo -u git git push --mirror",
             "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=remote.origin.mirror GIT_CONFIG_VALUE_0=true git push origin",
+            "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=remote.origin.mirror GIT_CONFIG_VALUE_0=true sh -c 'git push origin'",
+            "GIT_CONFIG_PARAMETERS=\"'remote.origin.mirror=true'\" git push origin", "git 2>&1 push -f",
+            "git 2>&1 reset --hard", "git -c remote.origin.push=+HEAD:refs/heads/dev.push push origin",
         ):
             self.assertEqual(self.status(command), 2, command)
 
@@ -97,7 +100,7 @@ class StopCheck(unittest.TestCase):
         self.file.write_text("bad 0")
         self.assertEqual(self.stop(), 2)
         [state] = (self.root / ".git").glob("stop-check-*.json")
-        for version, damage in enumerate(("[]", "", '{"failed": "x"}', '{"failed": "x", "blocks": "2"}')):
+        for version, damage in enumerate(("[]", "", '{"failed": "x"}', '{"failed": "x", "blocks": "2"}', '{"failed": "x", "blocks": -10}', "[" * 100000)):
             state.write_text(damage)
             self.file.write_text(f"bad again {version}")
             self.assertEqual(self.stop(True), 0, damage)

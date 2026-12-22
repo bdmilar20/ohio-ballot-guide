@@ -11,7 +11,9 @@ KEYWORDS = {"if", "then", "elif", "else", "while", "until", "do", "!", "{"}
 WRAPPERS = {"sudo", "env", "command", "exec", "time", "nohup", "xargs"}
 SHELLS = {"bash", "sh", "zsh"}
 VALUED = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env"}
-REMOTE_SETTING = re.compile(r"remote\..+\.(mirror|push)(?:=(.*))?", re.IGNORECASE | re.DOTALL)
+DESCRIPTOR = re.compile(r"(?<=\s)\d+(?=[<>])")
+REMOTE_SETTING = re.compile(r"remote\.[^=]+\.(mirror|push)(?:=(.*))?", re.IGNORECASE | re.DOTALL)
+REMOTE_IN_ENVIRONMENT = re.compile(r"GIT_CONFIG_\w+=.*remote\..+\.(mirror|push)", re.IGNORECASE | re.DOTALL)
 OFF = {"", "0", "false", "no", "off"}
 
 
@@ -40,7 +42,7 @@ def tokens(text):
 def commands(text):
     current = []
     target = False
-    for token in tokens(text.replace("\\\n", " ")):
+    for token in tokens(DESCRIPTOR.sub("", text.replace("\\\n", " "))):
         if not token or not set(token) <= set(OPERATORS):
             if not target:
                 current.append(token)
@@ -88,9 +90,7 @@ def forces(setting):
     return (value or "").startswith("+")
 
 
-def refusal(before, args):
-    environment = [word.partition("=")[2] for word in before if word.startswith("GIT_CONFIG_KEY_")]
-    forced = any(map(REMOTE_SETTING.fullmatch, environment))
+def refusal(args, forced):
     while args and args[0].startswith("-"):
         size = 2 if args[0] in VALUED else 1
         option, value = args[0], args[1] if size == 2 and len(args) > 1 else ""
@@ -113,11 +113,13 @@ def refusal(before, args):
     return None
 
 
-def check(text):
+def check(text, inherited=False):
     for command in commands(text):
         for name, before, args in programs(command):
+            forced = inherited or any(map(REMOTE_IN_ENVIRONMENT.match, before))
             scripts = [after for word, after in zip(args, args[1:]) if name in SHELLS and short(word, "c")]
-            found = refusal(before, args) if name == "git" else next(filter(None, map(check, scripts)), None)
+            nested = (check(script, forced) for script in scripts)
+            found = refusal(args, forced) if name == "git" else next(filter(None, nested), None)
             if found:
                 return found
     return None
