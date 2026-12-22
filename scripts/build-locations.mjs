@@ -260,7 +260,7 @@ export async function buildLocations({ zcta, pop, geonames, today }) {
   };
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (process.argv[1] && import.meta.url === new URL(`file://${process.argv[1]}`).href) {
   const args = parseArgs(process.argv.slice(2));
   const missing = ["zcta", "pop", "geonames"].filter((flag) => !args[flag]);
   if (missing.length > 0) {

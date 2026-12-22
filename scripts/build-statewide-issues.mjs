@@ -305,6 +305,6 @@ async function main() {
   console.log(`Wrote data/statewide-issue-text.json (${Object.keys(failures).length} county failure(s))`);
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (process.argv[1] && import.meta.url === new URL(`file://${process.argv[1]}`).href) {
   await main();
 }
