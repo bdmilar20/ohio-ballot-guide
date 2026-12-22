@@ -3,8 +3,9 @@ import { constants as fsConstants } from "node:fs";
 import { access, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 
-import { parseArgs } from "./ingest/vtrapp.mjs";
+import { nonnegativeFlag, parseArgs } from "./ingest/vtrapp.mjs";
 
 const CHROME_CANDIDATES = [
   process.env.CHROME_PATH,
@@ -370,18 +371,10 @@ function describeResult(result, controlProbe) {
     .join("  ");
 }
 
-function pacing(flag, value) {
-  const milliseconds = Number(value);
-  if (!Number.isFinite(milliseconds) || milliseconds < 0) {
-    throw new Error(`--${flag} must be a nonnegative number of milliseconds, not ${JSON.stringify(value)}`);
-  }
-  return milliseconds;
-}
-
 async function main(argv) {
   const { delay = 1200, "slow-delay": slowDelay = 2500, only, save: saveDir } = parseArgs(argv);
-  const delayMs = pacing("delay", delay);
-  const slowDelayMs = pacing("slow-delay", slowDelay);
+  const delayMs = nonnegativeFlag("delay", delay, "number of milliseconds");
+  const slowDelayMs = nonnegativeFlag("slow-delay", slowDelay, "number of milliseconds");
 
   const root = new URL("..", import.meta.url);
   const read = async (name) => JSON.parse(await readFile(new URL(`data/${name}`, root), "utf8"));
@@ -526,6 +519,6 @@ async function main(argv) {
   return broken.length > 0 ? 1 : 0;
 }
 
-if (process.argv[1] && import.meta.url === new URL(`file://${process.argv[1]}`).href) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   process.exit(await main(process.argv.slice(2)));
 }

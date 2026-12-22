@@ -1,4 +1,5 @@
 import { readFile } from "node:fs/promises";
+import { pathToFileURL } from "node:url";
 
 import { CONTEST_SURVEY_SCHEMA_VERSION } from "./survey-contests.mjs";
 
@@ -190,6 +191,6 @@ async function main() {
   if (coverage.unlabelled.length > 0 || coverage.patterns_unused.length > 0) process.exitCode = 1;
 }
 
-if (process.argv[1] && import.meta.url === new URL(`file://${process.argv[1]}`).href) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   await main();
 }

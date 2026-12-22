@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { writeFile } from "node:fs/promises";
+import { pathToFileURL } from "node:url";
 
 export const SCHEMA_VERSION = 2;
 export const VENDOR_BASE = "https://lookup.boe.ohio.gov/vtrapp";
@@ -686,7 +687,15 @@ export function parseArgs(argv) {
   return args;
 }
 
-if (process.argv[1] && import.meta.url === new URL(`file://${process.argv[1]}`).href) {
+export function nonnegativeFlag(flag, value, kind = "number") {
+  const number = String(value).trim() === "" ? NaN : Number(value);
+  if (!Number.isFinite(number) || number < 0) {
+    throw new Error(`--${flag} must be a nonnegative ${kind}, not ${JSON.stringify(value)}`);
+  }
+  return number;
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
     const args = parseArgs(process.argv.slice(2));
     if (!args.county) throw new Error("--county is required (a data/county-boards.json id, e.g. adams)");

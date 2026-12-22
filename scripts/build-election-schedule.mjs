@@ -1,4 +1,5 @@
 import { writeFile } from "node:fs/promises";
+import { pathToFileURL } from "node:url";
 
 import { parseArgs } from "./ingest/vtrapp.mjs";
 
@@ -180,7 +181,7 @@ export function buildOhioElectionSchedule(year, options = {}) {
   };
 }
 
-if (process.argv[1] && import.meta.url === new URL(`file://${process.argv[1]}`).href) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
     const args = parseArgs(process.argv.slice(2));
     if (!args.year) throw new Error("--year is required");

@@ -1,4 +1,6 @@
 import { appendFile, readFile, writeFile } from "node:fs/promises";
+import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 
 import {
   createVendorClient,
@@ -139,7 +141,7 @@ async function main() {
   const electionKey = args.election;
   if (!electionKey) throw new Error("--election <vendor key> is required, for example --election 20261103G");
   const limit = args.limit ? Number(args.limit) : null;
-  const partialPath = args.partial ? new URL(args.partial, `file://${process.cwd()}/`) : null;
+  const partialPath = args.partial ? resolve(args.partial) : null;
   if (limit !== null && !args.out) {
     throw new Error("--limit only writes somewhere else: pass --out <path> as well");
   }
@@ -220,7 +222,7 @@ async function main() {
     counties: surveyed,
   };
 
-  const out = args.out ? new URL(args.out, `file://${process.cwd()}/`) : new URL("data/vtrapp-contest-survey.json", root);
+  const out = args.out ? resolve(args.out) : new URL("data/vtrapp-contest-survey.json", root);
   await writeFile(out, `${JSON.stringify(artifact, null, 2)}\n`);
   console.log(
     `${summary.contest_instances} contest instance(s) over ${summary.counties_read} county(ies): ` +
@@ -232,6 +234,6 @@ async function main() {
   }
 }
 
-if (process.argv[1] && import.meta.url === new URL(`file://${process.argv[1]}`).href) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   await main();
 }

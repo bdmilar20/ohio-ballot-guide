@@ -1,5 +1,6 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
+import { pathToFileURL } from "node:url";
 
 import {
   createVendorClient,
@@ -179,6 +180,6 @@ async function main() {
   console.log(`Wrote data/statewide-issue-text.json (${Object.keys(failures).length} county failure(s))`);
 }
 
-if (process.argv[1] && import.meta.url === new URL(`file://${process.argv[1]}`).href) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   await main();
 }

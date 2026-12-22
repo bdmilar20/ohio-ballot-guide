@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 
 import { parseArgs } from "./ingest/vtrapp.mjs";
 
@@ -170,7 +171,7 @@ function testDetail({ ok, stdout, stderr }) {
   return unique.length > 0 ? `${counts}: ${unique.slice(0, 5).join(" | ")}` : counts;
 }
 
-if (process.argv[1] && import.meta.url === new URL(`file://${process.argv[1]}`).href) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
     const args = parseArgs(process.argv.slice(2));
     const tip = args.tip;

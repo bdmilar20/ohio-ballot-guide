@@ -1,5 +1,5 @@
 import { readFile, writeFile } from "node:fs/promises";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { normalizeQuery } from "../src/lookup.mjs";
 import { parseArgs } from "./ingest/vtrapp.mjs";
@@ -226,7 +226,7 @@ export async function buildLocations({ zcta, pop, geonames, today }) {
   };
 }
 
-if (process.argv[1] && import.meta.url === new URL(`file://${process.argv[1]}`).href) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const args = parseArgs(process.argv.slice(2));
   const missing = ["zcta", "pop", "geonames"].filter((flag) => !args[flag]);
   if (missing.length > 0) {

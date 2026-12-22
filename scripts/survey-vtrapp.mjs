@@ -1,6 +1,6 @@
 import { appendFile, mkdir, readFile, unlink, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 import {
   assertEnumeration,
@@ -9,6 +9,7 @@ import {
   electionIdFromKey,
   hiddenFields,
   listingUrl,
+  nonnegativeFlag,
   parseArgs,
   parseListing,
   parsePrecincts,
@@ -365,7 +366,7 @@ function ohioDate(value) {
   return `${parts.year}-${parts.month}-${parts.day}`;
 }
 
-if (process.argv[1] && import.meta.url === new URL(`file://${process.argv[1]}`).href) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
     const args = parseArgs(process.argv.slice(2));
     if (!args.election) throw new Error("--election is required (a vendor key, e.g. 20261103G)");
@@ -424,10 +425,7 @@ if (process.argv[1] && import.meta.url === new URL(`file://${process.argv[1]}`).
       }
     }
 
-    const delayMs = Number(args.delay ?? 600);
-    if (!Number.isFinite(delayMs) || delayMs < 0) {
-      throw new Error(`--delay must be a nonnegative number of milliseconds, not ${JSON.stringify(args.delay)}`);
-    }
+    const delayMs = nonnegativeFlag("delay", args.delay ?? 600, "number of milliseconds");
     const client = createVendorClient({ delayMs });
     const survey = await surveyVtrapp({
       countyIds,

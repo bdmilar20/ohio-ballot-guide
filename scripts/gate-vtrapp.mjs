@@ -1,8 +1,8 @@
 import { readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
-import { parseArgs } from "./ingest/vtrapp.mjs";
+import { nonnegativeFlag, parseArgs } from "./ingest/vtrapp.mjs";
 import {
   CANDIDATE_ELECTIONS_FILE,
   candidateDigest,
@@ -139,13 +139,10 @@ export function gateRefresh(log, summary, { quietHours = DEFAULT_QUIET_HOURS, ca
   });
 }
 
-if (process.argv[1] && import.meta.url === new URL(`file://${process.argv[1]}`).href) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
     const args = parseArgs(process.argv.slice(2));
-    const quietHours = Number(args["quiet-hours"] ?? DEFAULT_QUIET_HOURS);
-    if (!Number.isFinite(quietHours) || quietHours < 0) {
-      throw new Error(`--quiet-hours must be a nonnegative number, not ${JSON.stringify(args["quiet-hours"])}`);
-    }
+    const quietHours = nonnegativeFlag("quiet-hours", args["quiet-hours"] ?? DEFAULT_QUIET_HOURS);
     const logPath = args.log ? resolve(args.log) : new URL("../data/vtrapp-stamp-log.json", import.meta.url);
     const log = JSON.parse(await readFile(logPath, "utf8"));
 

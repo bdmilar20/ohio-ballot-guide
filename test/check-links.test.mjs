@@ -217,12 +217,14 @@ test("finds Chrome by executable access, not by list order", async () => {
 
 test("refuses a pause it cannot read instead of dropping the pacing", () => {
   for (const flag of ["--delay", "--slow-delay"]) {
-    const run = spawnSync(
-      process.execPath,
-      [join(projectRoot, "scripts", "check-links.mjs"), "--only=no-cited-url-matches-this", flag, "fast"],
-      { encoding: "utf8" },
-    );
-    assert.equal(run.status, 1);
-    assert.match(run.stderr, new RegExp(`${flag} must be a nonnegative number of milliseconds`));
+    for (const value of ["fast", "", "  ", "-1"]) {
+      const run = spawnSync(
+        process.execPath,
+        [join(projectRoot, "scripts", "check-links.mjs"), "--only=no-cited-url-matches-this", `${flag}=${value}`],
+        { encoding: "utf8" },
+      );
+      assert.equal(run.status, 1, `${flag}=${JSON.stringify(value)} must be refused`);
+      assert.match(run.stderr, new RegExp(`${flag} must be a nonnegative number of milliseconds`));
+    }
   }
 });

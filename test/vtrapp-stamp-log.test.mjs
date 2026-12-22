@@ -523,6 +523,10 @@ test("the CLI exits nonzero on an unsettled bundle and zero on a settled one", a
   const bad = gate(["--refresh", settled, "--quiet-hours", "nope"]);
   assert.equal(bad.status, 1);
   assert.match(bad.stderr, /--quiet-hours must be a nonnegative number/);
+
+  const blank = gate(["--refresh", settled, "--quiet-hours="]);
+  assert.equal(blank.status, 1);
+  assert.match(blank.stderr, /--quiet-hours must be a nonnegative number/);
 });
 
 test("the gate CLI refuses a log that would not survive npm run check", async (t) => {
