@@ -3,6 +3,8 @@
 name: check
 
 on:
+  schedule:
+    - cron: "37 8 * * *"
   push:
     branches: [main]
   pull_request:
