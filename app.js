@@ -82,7 +82,6 @@ let activeQuery = "";
 
 function replaceGuideUrl(query, countyId = null) {
   const search = guideSearch({ query, countyId });
-  if (!search) return;
   window.history.replaceState(null, "", `${window.location.pathname}${search}`);
 }
 
@@ -463,7 +462,10 @@ function renderCountyChoice(location, selectCounty = showCounty) {
       const button = document.createElement("button");
       button.type = "button";
       button.textContent = county.name;
-      button.addEventListener("click", () => selectCounty(county.id));
+      button.addEventListener("click", () => {
+        selectCounty(county.id);
+        countyBoardLink.focus();
+      });
       return button;
     }),
   );
@@ -588,6 +590,7 @@ try {
     loadJson("./data/offices.json").then(({ offices: entries }) => entries),
     loadJson("./data/county-boards.json").then(({ counties }) => counties),
   ]);
+  if (!locations.counties || !offices || !countyBoards) throw new Error("Election data is incomplete");
   scheduledElections = upcomingElections(data.elections);
   activeElection = scheduledElections[0];
   reviewDate.textContent = displayDate(data.meta.last_reviewed);
@@ -619,6 +622,7 @@ try {
 } catch (error) {
   dataStatus.hidden = false;
   dataStatus.textContent = "Election data could not be loaded. Please try again later.";
+  if (!activeElection) heroElectionDate.textContent = "Election date unavailable";
   setControlsDisabled(true);
   console.error(error);
 }

@@ -278,3 +278,38 @@ test.describe("reduced motion", () => {
     monitor.assertClean();
   });
 });
+
+test("a blank search drops the earlier location from the address bar", async ({ page, baseURL }) => {
+  await preparePage(page, baseURL);
+  await openGuide(page, "/?q=Chillicothe&county=ross");
+
+  await page.fill("#location", "   ");
+  await page.press("#location", "Enter");
+
+  await expect(page.locator("#result-kicker")).toHaveText("Statewide guide");
+  expect(new URL(page.url()).search).toBe("");
+});
+
+for (const [label, time] of [["published", POPULATED_TIME], ["schedule-only", SCHEDULE_ONLY_TIME]]) {
+  test(`picking a county by keyboard moves focus to its board link (${label})`, async ({ page, baseURL }) => {
+    await preparePage(page, baseURL, time);
+    await openGuide(page, "/?q=Chillicothe");
+
+    await page.locator("#county-options button", { hasText: "Ross County" }).press("Enter");
+
+    await expect(page.locator("#county-board-link")).toBeFocused();
+  });
+}
+
+for (const file of ["elections", "locations", "offices", "county-boards"]) {
+  test(`an incomplete ${file} reply is reported and no ballot is offered`, async ({ page, baseURL }) => {
+    await preparePage(page, baseURL);
+    await page.route(`**/data/${file}.json`, (route) => route.fulfill({ json: {} }));
+    await page.goto("/?q=Cleveland");
+
+    await expect(page.locator("#data-status")).toHaveText("Election data could not be loaded. Please try again later.");
+    await expect(page.locator("#hero-election-date")).toHaveText("Election date unavailable");
+    await expect(page.locator("#location-form button[type='submit']")).toBeDisabled();
+    await expect(page.locator("#results")).toBeHidden();
+  });
+}
