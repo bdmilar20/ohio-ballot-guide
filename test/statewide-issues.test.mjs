@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { cp, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 import {
   bodyDigest,
@@ -8,6 +12,8 @@ import {
   resolveStatewideIssues,
   summarizeIssues,
 } from "../scripts/build-statewide-issues.mjs";
+
+const projectRoot = fileURLToPath(new URL("..", import.meta.url));
 
 const issue = (title, { subtitles = [], body = [] } = {}) => ({
   order: 1,
@@ -160,4 +166,66 @@ test("the generator refuses a partial county limit before touching the network",
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /--limit cannot produce certified statewide issue text/);
   assert.equal(result.stdout, "");
+});
+
+const OPENING_STAMP = "10/19/26 09:49:23 AM";
+const SELECTED_STAMP = "09/30/26 08:14:14 AM";
+
+const listingPage = (stamp) => `<html>Election data last updated: ${stamp}<br/>
+  <select name="cmbelectionlist"><option value="20261103S">11/3/2026 Special Election</option>
+  <option value="20261103G">11/3/2026 General Election</option></select>
+  <input type="hidden" name="__VIEWSTATE" value="listing" /></html>`;
+
+const precinctPage = `<html>Election data last updated: ${SELECTED_STAMP}<br/><table id="tblvtrlist">
+  <tr><th id="Precinct_Split">s</th><th id="Precinct_Name">n</th><th id="Style">y</th><th id="Link">l</th></tr>
+  <tr><td headers="Precinct_Split">01____1</td><td headers="Precinct_Name">P</td>
+  <td headers="Style">X - NONPARTISAN</td><td headers="Link">
+  <a href='getballot.aspx?elect=20261103G&prsid=01____1&bpty=X'>View Ballot</a>
+  <a href='xmlview.aspx?bpty=x&elec=20261103g&prsid=01____1&lang=en'>View Accessible Ballot</a>
+  </td></tr></table></html>`;
+
+const ballotPage = `<html><p>You are viewing contest 1 of 1</p><div id="span_data">
+  <h2 class="balofficename">Issue 3<br/>Proposed Constitutional Amendment</h2>
+  <div class="issuetext">${CERTIFIED.join("<br/>")}</div>
+  <ul class="candidates"><li>YES</li><li>NO</li></ul></div></html>`;
+
+const vendorPreload = `
+  const pages = ${JSON.stringify({ opening: listingPage(OPENING_STAMP), selected: listingPage(SELECTED_STAMP), precincts: precinctPage, ballot: ballotPage })};
+  globalThis.fetch = async (url, init = {}) => {
+    const { pathname } = new URL(url);
+    const body = new URLSearchParams(init.body ?? "");
+    let page = null;
+    if (pathname.endsWith("/miami/xmlview.aspx")) page = pages.ballot;
+    if (pathname.endsWith("/miami/ballotlist.aspx")) {
+      page = body.has("btnsubmit") ? pages.precincts : body.has("cmbelectionlist") ? pages.selected : pages.opening;
+    }
+    if (page === null) throw new Error("the fake vendor has no page for " + url);
+    return { status: 200, headers: {}, text: async () => page };
+  };
+`;
+
+test("the generator reads a county whose opening page shows another election's stamp", async (t) => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), "obg-statewide-")));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  for (const folder of ["data", "scripts", "src"]) {
+    await cp(join(projectRoot, folder), join(root, folder), { recursive: true });
+  }
+  await writeFile(
+    join(root, "data", "vtrapp-coverage.json"),
+    JSON.stringify({ meta: { summary: { enumerable: 1 } }, counties: { miami: { enumerable: true } } }),
+  );
+  const preload = join(root, "fake-vendor.mjs");
+  await writeFile(preload, vendorPreload);
+
+  const run = spawnSync(
+    process.execPath,
+    ["--import", pathToFileURL(preload).href, join(root, "scripts", "build-statewide-issues.mjs"), "--election", "20261103G"],
+    { encoding: "utf8" },
+  );
+  assert.equal(run.status, 0, run.stderr);
+
+  const artifact = JSON.parse(await readFile(join(root, "data", "statewide-issue-text.json"), "utf8"));
+  assert.deepEqual(artifact.meta.failures, {});
+  assert.deepEqual(artifact.issues["state-issue-3"].counties, ["miami"]);
+  assert.equal(artifact.issues["state-issue-3"].body_text, CERTIFIED.join("\n"));
 });
