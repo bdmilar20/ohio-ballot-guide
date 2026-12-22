@@ -271,14 +271,27 @@ enumerable county and classifies each contest with the projector's own exported
 rules, so the survey cannot claim coverage the projector does not have:
 
 ```bash
-npm run survey:contests -- --election 20261103G --partial .cache/contests.ndjson
+npm run survey:contests -- --election 20261103G
 ```
 
-It talks to the live vendor, so **run it by hand, never from CI**. `--partial`
-journals each county as it is read, and a rerun with the same path resumes
-there; failed counties are never journaled. `--limit <n>` requires `--out`,
-because a short run is internally consistent and must not replace the full
-artifact. `automatable_share` counts contests, not distinct titles or counties:
+It talks to the live vendor, so **run it by hand, never from CI**. `--limit <n>`
+requires `--out`, because a short run is internally consistent and must not
+replace the full artifact.
+
+To be able to resume an interrupted run, give it a journal that no earlier run
+has used, for example one named for today:
+
+```bash
+mkdir -p .cache
+npm run survey:contests -- --election 20261103G --partial .cache/contests-2026-10-20.ndjson
+```
+
+If it stops, repeat the same command to continue; counties that failed are read
+again. Delete the journal once the run succeeds. **Never reuse a finished
+journal**: the survey would skip every county in it and publish the old
+classifications under today's date and the current issue text.
+
+`automatable_share` counts contests, not distinct titles or counties:
 one county can print the same title for several seats, and a title printed in
 seventy counties is not as cheap as a title printed once. One ballot per county
 undercounts contests that vary by precinct, so these are not county coverage
