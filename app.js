@@ -80,11 +80,13 @@ let countyBoards;
 let activeElection;
 let scheduledElections = [];
 let activeQuery = "";
+let guideAddress = "";
 
 function replaceGuideUrl(query, countyId = null) {
   const search = guideSearch({ query, countyId });
+  guideAddress = new URL(`${window.location.pathname}${search}`, window.location.origin).href;
   try {
-    window.history.replaceState(null, "", `${window.location.pathname}${search}`);
+    window.history.replaceState(null, "", guideAddress);
   } catch (error) {
     console.warn(error);
   }
@@ -605,9 +607,10 @@ const COPY_LINK_LABEL = copyLink.textContent;
 
 copyLink.addEventListener("click", async () => {
   try {
-    await navigator.clipboard.writeText(window.location.href);
+    await navigator.clipboard.writeText(guideAddress);
     copyLink.textContent = "Link copied";
   } catch {
+    if (window.location.href.split("#")[0] !== guideAddress) return;
     copyLink.textContent = "Copy the address bar link";
   }
   scheduleTimeout(() => {

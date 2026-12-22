@@ -984,3 +984,18 @@ test("a contest pointing at a built-in object property is not an office", async 
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /references unknown office constructor/);
 });
+
+const SHARED_RULES = [
+  ["a recorded county count that disagrees", "locations", (body) => (body.zips["43016"].county_count = 4), /county count disagrees/],
+  ["projection details without a method", "elections", (body) => delete body.elections[0].counties.adams.coverage.method, /without a projection method/],
+  ["a blank candidate name", "elections", (body) => (body.elections[0].statewide_races[0].candidates[0].name = " "), /incomplete candidate/],
+  ["a blank office summary", "offices", (body) => (Object.values(body.offices)[0].summary = "  "), /needs a summary/],
+];
+
+for (const [label, file, change, message] of SHARED_RULES) {
+  test(`the validator refuses ${label}`, async (t) => {
+    const result = await validateFixture(t, { [file]: change });
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, message);
+  });
+}

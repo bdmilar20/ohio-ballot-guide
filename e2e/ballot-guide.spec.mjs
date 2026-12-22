@@ -373,7 +373,19 @@ const INCOMPLETE_DATA = [
   ["an insecure contest source", "elections", (body) => {
     body.elections[0].counties.adams.races[0].source_url = "http://example.com/";
   }],
-  ["an undated contest", "elections", (body) => delete body.elections[0].statewide_races[0].last_verified],
+  ["an undated contest", "elections", (body) => delete body.elections[0].counties.hamilton.races[0].last_verified],
+  ["a recorded county count that disagrees", "locations", (body) => (body.zips["43016"].county_count = 4)],
+  ["a recorded count missing", "locations", (body) => (body.meta.county_counts_recorded = true)],
+  ["projection details without a method", "elections", (body) => delete body.elections[0].counties.adams.coverage.method],
+  ["a blank office summary", "offices", (body) => (Object.values(body.offices)[0].summary = "  ")],
+  ["a blank candidate name", "elections", (body) => (body.elections[0].counties.hamilton.races[0].candidates[0].name = " ")],
+  ["a projected issue without choices", "elections", (body) => delete body.elections[0].counties.adams.issues[0].choices],
+  ["an unknown election scope", "elections", (body) => delete body.elections[0].scope],
+  ["a mistyped ZIP key", "locations", (body) => {
+    body.zips["4569x"] = body.zips["45693"];
+    delete body.zips["45693"];
+  }],
+
   ["an unreadable election date", "elections", (body) => (body.elections[0].date = "")],
 ];
 
@@ -460,6 +472,7 @@ test("the review date shown is the one in the data", async ({ page, baseURL }) =
   await serveChanged(page, "elections", (body) => (body.meta.last_reviewed = "2026-10-20"));
   await openGuide(page);
 
+  await expect(page.getByText("Data last reviewed")).toBeVisible();
   await expect(page.getByText("Data last reviewed")).toHaveText("Data last reviewed October 20, 2026.");
 });
 
@@ -470,4 +483,42 @@ test("an empty election list ends the coverage loading text", async ({ page, bas
 
   await expect(page.locator("#hero-election-date")).toHaveText("No upcoming election published");
   await expect(page.locator("#coverage-summary")).toHaveText("No upcoming election data is published yet.");
+});
+
+async function copyWithRefusedAddress(page, writeText) {
+  await page.addInitScript((mode) => {
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: {
+        writeText: async (value) => {
+          if (mode === "blocked") throw new Error("Clipboard blocked");
+          window.copied = value;
+        },
+      },
+    });
+  }, writeText);
+  await openGuide(page);
+  await search(page, "Cleveland");
+  await page.evaluate(() => {
+    window.history.replaceState = () => {
+      throw new DOMException("Too many calls", "SecurityError");
+    };
+  });
+  await search(page, "45693");
+  await page.click("#copy-link");
+}
+
+test("copy link gives the guide on screen even when the address bar is stale", async ({ page, baseURL }) => {
+  await preparePage(page, baseURL);
+  await copyWithRefusedAddress(page, "works");
+
+  await expect(page.locator("#copy-link")).toHaveText("Link copied");
+  expect(await page.evaluate(() => window.copied)).toBe(`${baseURL}/?q=45693&county=adams`);
+});
+
+test("a blocked clipboard never points at a stale address bar", async ({ page, baseURL }) => {
+  await preparePage(page, baseURL);
+  await copyWithRefusedAddress(page, "blocked");
+
+  await expect(page.locator("#copy-link")).toHaveText("Copy link to this guide");
 });
