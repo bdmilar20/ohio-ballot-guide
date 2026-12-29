@@ -44,6 +44,7 @@ function assertCountyList({ county_ids: countyIds, county_count: countyCount }, 
   ensure(Array.isArray(countyIds) && countyIds.length > 0, `${label} needs at least one county`);
   ensure(new Set(countyIds).size === countyIds.length, `${label} repeats a county`);
   for (const countyId of countyIds) {
+    ensure(typeof countyId === "string", `${label} county IDs must be strings`);
     ensure(Object.hasOwn(counties, countyId), `${label} references unknown county ${countyId}`);
   }
   ensure(countyCount === countyIds.length, `${label} county count disagrees with its counties`);
@@ -121,7 +122,7 @@ function assertIssue(issue) {
   if (issue.choices !== undefined) {
     ensure(Array.isArray(issue.choices) && issue.choices.length > 0, `${issue.id}.choices must be a nonempty array`);
     ensure(issue.choices.every((choice) => typeof choice === "string" && choice.trim()), `${issue.id} has an empty choice`);
-    ensure(new Set(issue.choices.map((choice) => choice.trim())).size >= 2, `${issue.id} needs at least two distinct choices`);
+    ensure(new Set(issue.choices.map((choice) => choice.trim().replace(/\s+/g, " "))).size >= 2, `${issue.id} needs at least two distinct choices`);
   }
   assertHttpsUrl(issue.source_url, `${issue.id}.source_url`);
   assertDate(issue.last_verified, `${issue.id}.last_verified`);

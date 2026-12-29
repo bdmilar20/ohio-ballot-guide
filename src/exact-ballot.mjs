@@ -523,7 +523,7 @@ export async function assertBallotBundle(value) {
       ) {
         throw new TypeError(`${label}.choices must be a non-empty list of strings`);
       }
-      if (issue.choices && new Set(issue.choices.map((choice) => choice.trim())).size < 2) {
+      if (issue.choices && new Set(issue.choices.map((choice) => choice.trim().replace(/\s+/g, " "))).size < 2) {
         throw new TypeError(`${label} needs at least two distinct choices`);
       }
     }

@@ -993,6 +993,10 @@ const SHARED_RULES = [
   ["ZIP 43016 without Delaware", "locations", ({ zips }) => {
     zips["43016"].county_ids = zips["43016"].county_ids.filter((id) => id !== "delaware");
   }, /ZIP 43016 county count disagrees/],
+  ["a non-string county ID", "locations", ({ places }) => {
+    places.columbus.county_ids = ["franklin", ["franklin"]];
+    places.columbus.county_count = 2;
+  }, /place columbus county IDs must be strings/],
   ["a missing county count even without the metadata flag", "locations", ({ meta, places }) => {
     delete meta.county_counts_recorded;
     delete places.columbus.county_count;
@@ -1011,6 +1015,9 @@ const SHARED_RULES = [
   }, /at least two distinct choices/],
   ["statewide choices differing only by whitespace", "elections", (body) => {
     body.elections[0].issues[0].choices = ["Yes", " Yes "];
+  }, /at least two distinct choices/],
+  ["statewide choices differing only by internal whitespace", "elections", (body) => {
+    body.elections[0].issues[0].choices = ["For the Tax Levy", "For  the Tax Levy"];
   }, /at least two distinct choices/],
   ["a projected issue with only a summary", "elections", (body) => {
     const issue = body.elections[0].counties.adams.issues[0];
