@@ -11,6 +11,7 @@ import sys
 REDIRECT = re.compile(r"(?:[0-9]*(?:<<<|<<-?|<>|>>|>[&|]?|<&?)|&>>?)")
 WORD = re.compile(r"""'[^']*'|\\[\s\S]|\$(?!\()|[^\s"'\\$;&|()<>]+""")
 QUOTED = re.compile(r'\\[\s\S]|\$(?!\()|[^"\\$]+')
+ARITHMETIC = re.compile(r"\$?\(\([^\n]*?\)\)")
 ASSIGNMENT = re.compile(r"[a-zA-Z_]\w*=")
 KEYWORDS = {"if", "then", "elif", "else", "while", "until", "do", "!", "{", "}"}
 WRAPPERS = {
@@ -37,7 +38,11 @@ def shell_commands(source):
         double = False
         parts = []
         while pos < len(source):
-            if source.startswith("$(", pos):
+            arithmetic = ARITHMETIC.match(source, pos)
+            if arithmetic and source[pos] == "$":
+                parts.append("$()")
+                pos = arithmetic.end()
+            elif source.startswith("$(", pos):
                 pos += 2
                 scan(substitution=True)
                 parts.append("$()")
@@ -68,6 +73,10 @@ def shell_commands(source):
                 continue
             if char in " \t\r" or source.startswith("\\\n", pos):
                 pos += 2 if char == "\\" else 1
+                continue
+            match = ARITHMETIC.match(source, pos)
+            if match and char == "(":
+                pos = match.end()
                 continue
             match = REDIRECT.match(source, pos)
             if match:
@@ -131,6 +140,8 @@ def refusal(args):
         return "git reset --hard throws away work"
     if command != "push":
         return None
+    if "--dry-run" in args or "-n" in args:
+        return None
     words = iter(args)
     for word in words:
         if word == "--":
@@ -171,14 +182,16 @@ def check(source):
                 if reason:
                     return reason
             if name in {"bash", "sh", "zsh"}:
-                for option, script in zip(args, args[1:]):
-                    if not option.startswith("-") or option == "--":
-                        break
-                    if not option.startswith("--") and "c" in option[1:]:
-                        reason = check(script)
-                        if reason:
-                            return reason
-                        break
+                runs_text = False
+                while args and args[0][:1] in {"-", "+"} and args[0] != "--":
+                    option, *args = args
+                    if not option.startswith("--"):
+                        runs_text = runs_text or "c" in option
+                        if option[-1] in "oO":
+                            args = args[1:]
+                reason = check(args[0]) if runs_text and args else None
+                if reason:
+                    return reason
             break
     return None
 
@@ -186,8 +199,9 @@ def check(source):
 if __name__ == "__main__":
     try:
         reason = check(json.load(sys.stdin)["tool_input"]["command"])
-    except Exception:
-        sys.exit(0)
+    except Exception as error:
+        print(f"git-check could not read this command, so it was not checked: {error!r}", file=sys.stderr)
+        sys.exit(1)
     if reason:
         print(f"Blocked: {reason}.", file=sys.stderr)
         sys.exit(2)

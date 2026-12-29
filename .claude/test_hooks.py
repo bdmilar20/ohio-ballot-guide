@@ -65,6 +65,19 @@ class GitCheck(unittest.TestCase):
             "sudo -iu developer git log -- git push -f", "xargs -n 1 echo git push -f",
         )
 
+    def test_arithmetic_shifts_do_not_hide_later_commands(self):
+        for line in ("((mask = 1 << 3))\n", "x=$((1 << 3))\n", 'echo "$(( (1 + 2) << 3 ))"\n'):
+            self.check_commands(0, line + "git push")
+            self.check_commands(2, line + "git reset --hard HEAD")
+
+    def test_shell_options_with_values_before_the_script(self):
+        for shell in ("bash -e -o pipefail -c", "bash -euo pipefail -c", "bash -ceuo pipefail"):
+            self.check_commands(0, shell + " 'git push origin main'")
+            self.check_commands(2, shell + " 'git push --mirror origin'")
+
+    def test_dry_runs_are_allowed(self):
+        self.check_commands(0, "git push --dry-run --force-with-lease origin feature", "git push -n -f")
+
     def test_heredoc_bodies_are_ignored_and_trailing_commands_checked(self):
         body = "git push -f\nIt's a \"quoted\" example.\n"
         for command in (
@@ -80,7 +93,7 @@ class GitCheck(unittest.TestCase):
     def test_unreadable_input_allows_command(self):
         for event in ("", "{", "[]", '{"tool_input": {"command": null}}'):
             with self.subTest(event=event):
-                self.assertIn(self.status(event), (0, 1))
+                self.assertEqual(self.status(event), 1)
 
 
 class StopCheck(unittest.TestCase):
@@ -220,7 +233,9 @@ class StopCheck(unittest.TestCase):
     def test_unreadable_input_allows_stop(self):
         for raw in ("", "{", "[]", '{"stop_hook_active": "false"}'):
             with self.subTest(raw=raw):
-                self.assertIn(self.result(raw=raw).returncode, (0, 1))
+                result = self.result(raw=raw)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("nothing was checked", result.stderr)
         self.assertEqual(self.runs(), 0)
 
     def test_dotenv_contents_are_skipped(self):
@@ -264,8 +279,8 @@ class HookEntrypoints(unittest.TestCase):
                     side_effect=RuntimeError("unexpected error")
                 )), redirect_stdout(StringIO()) as out, redirect_stderr(StringIO()) as err:
                     self.assertEqual(hook(), status)
-                self.assertIn("Stopping without a pass" if again else "unexpected error",
-                              out.getvalue() if again else err.getvalue())
+                self.assertIn("unexpected error", out.getvalue() if again else err.getvalue())
+                self.assertEqual("Stopping without a pass" in out.getvalue(), again)
 
     def test_stop_command_does_not_turn_launch_errors_into_blocks(self):
         settings = json.loads((HOOKS / "settings.json").read_text())

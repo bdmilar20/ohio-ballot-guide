@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 # A stop cycle can block at most three times. After that it lets the agent
 # stop with a warning if checks still fail. CI is the real gate.
+# A pass is reused until a tracked or new file changes. Ignored folders such as
+# node_modules are not watched.
 import hashlib
 import json
 import os
@@ -99,7 +101,7 @@ def run(command, root):
 
 def block(reason, last):
     if last:
-        print(json.dumps({"systemMessage": "Checks still fail. Stopping without a pass."}))
+        print(json.dumps({"systemMessage": f"Checks still fail. Stopping without a pass.\n{reason}".strip()}))
         return 0
     print(f"{reason}\nFix the cause before finishing.", file=sys.stderr)
     return 2
@@ -139,9 +141,10 @@ def hook():
         event = json.load(sys.stdin)
         again = event.get("stop_hook_active", False)
         if type(again) is not bool:
-            return 0
-    except Exception:
-        return 0
+            raise ValueError("stop_hook_active is not true or false")
+    except Exception as error:
+        print(f"stop-check could not read its input, so nothing was checked: {error!r}", file=sys.stderr)
+        return 1
     try:
         return main(sys.argv[1:], event.get("cwd") or HOME_REPO, event.get("session_id"), again)
     except Exception as error:
