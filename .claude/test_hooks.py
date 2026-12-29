@@ -76,7 +76,9 @@ class GitCheck(unittest.TestCase):
             self.check_commands(2, shell + " 'git push --mirror origin'")
 
     def test_dry_runs_are_allowed(self):
-        self.check_commands(0, "git push --dry-run --force-with-lease origin feature", "git push -n -f")
+        self.check_commands(0, "git push --dry-run --force-with-lease origin feature", "git push -n -f",
+                            "git push -nf origin feature", "git push -fn origin feature")
+        self.check_commands(2, "git push -f -onotify origin feature")
 
     def test_heredoc_bodies_are_ignored_and_trailing_commands_checked(self):
         body = "git push -f\nIt's a \"quoted\" example.\n"

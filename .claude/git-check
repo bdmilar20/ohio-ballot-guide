@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-# Catch hard resets and forced or mirrored pushes in ordinary shell commands.
-# This reads command text only. Git config, aliases, scripts and variables can
-# evade it deliberately. Server branch protection is the real safeguard where enabled.
+# Catch the common spellings of a hard reset and a forced or mirrored push.
+# This reads command text only. Git config, aliases, scripts, variables and
+# unusual shell syntax, such as nested arithmetic, can hide a command from it.
+# Server branch protection is the real safeguard where enabled.
 import json
 import os
 import re
@@ -12,6 +13,7 @@ REDIRECT = re.compile(r"(?:[0-9]*(?:<<<|<<-?|<>|>>|>[&|]?|<&?)|&>>?)")
 WORD = re.compile(r"""'[^']*'|\\[\s\S]|\$(?!\()|[^\s"'\\$;&|()<>]+""")
 QUOTED = re.compile(r'\\[\s\S]|\$(?!\()|[^"\\$]+')
 ARITHMETIC = re.compile(r"\$?\(\([^\n]*?\)\)")
+DRY_RUN = re.compile(r"--dry-run|-[a-np-z46]*n[a-z46]*")
 ASSIGNMENT = re.compile(r"[a-zA-Z_]\w*=")
 KEYWORDS = {"if", "then", "elif", "else", "while", "until", "do", "!", "{", "}"}
 WRAPPERS = {
@@ -140,7 +142,7 @@ def refusal(args):
         return "git reset --hard throws away work"
     if command != "push":
         return None
-    if "--dry-run" in args or "-n" in args:
+    if any(DRY_RUN.fullmatch(arg) for arg in args):
         return None
     words = iter(args)
     for word in words:
