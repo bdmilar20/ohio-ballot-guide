@@ -86,6 +86,7 @@ test("adds a ZIP that has no ZCTA at all", async (t) => {
 
   assert.deepEqual(data.zips["43999"], {
     county_ids: ["rural"],
+    county_count: 1,
     source: "geonames-us-postal",
     order_basis: "single-county",
   });
@@ -122,4 +123,20 @@ test("refuses a GeoNames county the Census file does not know", async (t) => {
     }),
     /absent from the Census county list: Atlantis/,
   );
+});
+
+test("records how many counties each location touches", async (t) => {
+  const { data } = await fixture(t, {
+    zcta: [
+      zctaRow("43001", "39001", "Rural County", 900),
+      zctaRow("43001", "39002", "City County", 100),
+    ],
+    pop: [popRow("43001", "39001", 400), popRow("43001", "39002", 900)],
+    geonames: [geonamesRow("43001", "Somewhere", "City"), geonamesRow("43999", "Elsewhere", "City")],
+  });
+
+  assert.equal(data.meta.county_counts_recorded, true);
+  assert.equal(data.zips["43001"].county_count, 2);
+  assert.equal(data.zips["43999"].county_count, 1);
+  assert.equal(data.places.somewhere.county_count, 2);
 });

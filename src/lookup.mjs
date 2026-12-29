@@ -15,13 +15,13 @@ export function resolveLocation(query, locationIndex) {
 
   if (!normalized) return null;
 
-  if (ZIP_PATTERN.test(normalized)) {
-    const zip = locationIndex.zips[normalized];
-    return zip ? { kind: "zip", display_name: normalized, ...zip } : null;
-  }
+  const isZip = ZIP_PATTERN.test(normalized);
+  const map = isZip ? locationIndex.zips : locationIndex.places;
+  if (!Object.hasOwn(map, normalized)) return null;
 
-  const place = locationIndex.places[normalized];
-  return place ? { kind: "place", ...place } : null;
+  return isZip
+    ? { kind: "zip", display_name: normalized, ...map[normalized] }
+    : { kind: "place", ...map[normalized] };
 }
 
 export function countiesWithContests(election) {

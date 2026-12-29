@@ -316,6 +316,29 @@ test("rejects an exact-ballot bundle from another election", async () => {
   );
 });
 
+for (const [kind, choices] of [
+  ["surrounding", ["For", " For "]],
+  ["internal", ["For the Tax Levy", "For  the Tax Levy"]],
+]) {
+  test(`rejects exact ballot choices differing only by ${kind} whitespace`, async () => {
+    const { addressIndex, ballotBundle } = fixture();
+    const issue = {
+      id: "levy",
+      title: "Tax levy",
+      summary: "Proposed tax levy",
+      last_verified: "2026-10-21",
+      source_url: SOURCE_URL,
+      choices,
+    };
+    const ballot = { ...ODD_BALLOT_CONTENT, issues: [issue] };
+    const id = await ballotContentId(ballot);
+    delete ballotBundle.ballots[ODD_BALLOT];
+    ballotBundle.ballots[id] = ballot;
+    ballotBundle.precincts[0].ballot_id = id;
+    await assert.rejects(assertExactBallotData(addressIndex, ballotBundle), /at least two distinct choices/);
+  });
+}
+
 test("rejects a ballot id that does not match its canonical content", async () => {
   const data = fixture();
   const falseId = `sha256:${"a".repeat(64)}`;
