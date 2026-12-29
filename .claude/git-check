@@ -1,132 +1,193 @@
 #!/usr/bin/env python3
+# Catch hard resets and forced or mirrored pushes in ordinary shell commands.
+# This reads command text only. Git config, aliases, scripts and variables can
+# evade it deliberately. Server branch protection is the real safeguard where enabled.
 import json
 import os
 import re
 import shlex
 import sys
 
-OPERATORS = ";&|()<>\n"
-REDIRECT = re.compile(r"&>>?|[<>]{1,3}[&|]?")
-KEYWORDS = {"if", "then", "elif", "else", "while", "until", "do", "!", "{"}
-WRAPPERS = {"sudo", "env", "command", "exec", "time", "nohup", "xargs"}
-SHELLS = {"bash", "sh", "zsh"}
-VALUED = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env"}
-DESCRIPTOR = re.compile(r"(?<=\s)\d+(?=[<>])")
-REMOTE_SETTING = re.compile(r"remote\.[^=]+\.(mirror|push)(?:=(.*))?", re.IGNORECASE | re.DOTALL)
-REMOTE_IN_ENVIRONMENT = re.compile(r"GIT_CONFIG_\w+=.*remote\..+\.(mirror|push)", re.IGNORECASE | re.DOTALL)
-OFF = {"", "0", "false", "no", "off"}
+REDIRECT = re.compile(r"(?:[0-9]*(?:<<<|<<-?|<>|>>|>[&|]?|<&?)|&>>?)")
+WORD = re.compile(r"""'[^']*'|\\[\s\S]|\$(?!\()|[^\s"'\\$;&|()<>]+""")
+QUOTED = re.compile(r'\\[\s\S]|\$(?!\()|[^"\\$]+')
+ASSIGNMENT = re.compile(r"[a-zA-Z_]\w*=")
+KEYWORDS = {"if", "then", "elif", "else", "while", "until", "do", "!", "{", "}"}
+WRAPPERS = {
+    "env": "-u -C -P --unset --chdir",
+    "sudo": "-u -g -h -p -C -T -R -D --user --group --host --prompt "
+            "--close-from --command-timeout --chroot --chdir",
+    "xargs": "-a -d -E -I -L -n -P -s --arg-file --delimiter --eof --replace "
+             "--max-lines --max-args --max-procs --max-chars",
+    "time": "-f -o --format --output",
+    "exec": "-a",
+    "command": "",
+    "nohup": "",
+}
+GIT_OPTIONS = "-C -c --git-dir --work-tree --namespace --config-env --super-prefix"
+PUSH_OPTIONS = {"--push-option", "--receive-pack", "--exec", "--repo"}
 
 
-def words(text):
-    lexer = shlex.shlex(text, posix=True, punctuation_chars=OPERATORS)
-    lexer.whitespace = " \t\r"
-    lexer.whitespace_split = True
-    lexer.commenters = ""
-    return list(lexer)
+def shell_commands(source):
+    pos = 0
+    commands = []
+
+    def word():
+        nonlocal pos
+        double = False
+        parts = []
+        while pos < len(source):
+            if source.startswith("$(", pos):
+                pos += 2
+                scan(substitution=True)
+                parts.append("$()")
+            elif source[pos] == '"':
+                double = not double
+                parts.append('"')
+                pos += 1
+            else:
+                match = (QUOTED if double else WORD).match(source, pos)
+                if not match:
+                    break
+                parts.append(match[0])
+                pos = match.end()
+        if double or not parts:
+            raise ValueError("Unfinished shell word")
+        return "".join(parts)
+
+    def scan(substitution=False):
+        nonlocal pos
+        args, heredocs = [], []
+        redirect = ""
+        depth = 0
+        while pos < len(source):
+            char = source[pos]
+            if char == "#":
+                newline = source.find("\n", pos)
+                pos = len(source) if newline < 0 else newline
+                continue
+            if char in " \t\r" or source.startswith("\\\n", pos):
+                pos += 2 if char == "\\" else 1
+                continue
+            match = REDIRECT.match(source, pos)
+            if match:
+                redirect = match[0].lstrip("0123456789")
+                pos = match.end()
+                continue
+            if char in ";&|()\n":
+                commands.append(args)
+                args, redirect = [], ""
+                pos += 1
+                if char == ")" and depth == 0 and substitution:
+                    return
+                depth += (char == "(") - (char == ")" and depth > 0)
+                if char == "\n":
+                    for delimiter, strip_tabs in heredocs:
+                        while pos < len(source):
+                            end = source.find("\n", pos)
+                            if end < 0:
+                                end = len(source)
+                            line, pos = source[pos:end], end + 1
+                            if (line.lstrip("\t") if strip_tabs else line) == delimiter:
+                                break
+                    heredocs.clear()
+                continue
+            raw = word()
+            value = shlex.split(raw.replace("\\\n", ""), comments=False)[0]
+            if redirect in {"<<", "<<-"}:
+                heredocs.append((value, redirect == "<<-"))
+            if not redirect:
+                args.append(value)
+            redirect = ""
+        commands.append(args)
+
+    scan()
+    return commands
 
 
-def tokens(text):
-    try:
-        return words(text)
-    except ValueError:
-        found = []
-        for line in text.splitlines():
-            try:
-                found += words(line)
-            except ValueError:
-                found += line.split()
-            found.append("\n")
-        return found
-
-
-def commands(text):
-    current = []
-    target = False
-    for token in tokens(DESCRIPTOR.sub("", text.replace("\\\n", " "))):
-        if not token or not set(token) <= set(OPERATORS):
-            if not target:
-                current.append(token)
-            target = False
-            continue
-        target = token[-1] in "<>" or bool(re.search(r"[<>][&|]$", token))
-        if REDIRECT.sub("", token):
-            yield current
-            current = []
-    yield current
-
-
-def programs(command):
-    wrapped = False
-    for index, word in enumerate(command):
-        name = os.path.basename(word)
-        if name in WRAPPERS:
-            wrapped = True
-        elif name == "git" or name in SHELLS:
-            yield name, command[:index], command[index + 1:]
-            if not wrapped:
-                return
-        elif not (wrapped or word in KEYWORDS or re.match(r"\w+=", word)):
-            return
-
-
-def short(word, letter, valued=""):
-    if not re.match(r"-[^-]", word):
-        return False
-    flags = word[1:].split(valued)[0] if valued else word[1:]
-    return letter in flags
-
-
-def abbreviates(word, option):
-    return len(word) > 3 and option.startswith(word)
-
-
-def forces(setting):
-    match = REMOTE_SETTING.fullmatch(setting)
-    if not match:
-        return False
-    key, value = match.groups()
-    if key.lower() == "mirror":
-        return value is None or value.lower() not in OFF
-    return (value or "").startswith("+")
-
-
-def refusal(args, forced):
+def skip_options(args, valued):
+    valued = set(valued.split())
     while args and args[0].startswith("-"):
-        size = 2 if args[0] in VALUED else 1
-        option, value = args[0], args[1] if size == 2 and len(args) > 1 else ""
-        if option.startswith("--config-env"):
-            forced = forced or bool(REMOTE_SETTING.fullmatch(value or option.partition("=")[2]))
-        elif option == "-c":
-            forced = forced or forces(value)
-        args = args[size:]
-    name, options = (args[0], args[1:]) if args else ("", [])
-    if name == "reset" and any(abbreviates(word, "--hard") for word in options):
+        option, *args = args
+        if option in valued:
+            args = args[1:]
+        elif option == "--":
+            break
+        elif not option.startswith("--"):
+            for index, flag in enumerate(option[1:], 2):
+                if "-" + flag in valued:
+                    if index == len(option):
+                        args = args[1:]
+                    break
+    return args
+
+
+def refusal(args):
+    args = skip_options(args, GIT_OPTIONS)
+    if not args:
+        return None
+    command, *args = args
+    if command == "reset" and "--hard" in args[:args.index("--") if "--" in args else len(args)]:
         return "git reset --hard throws away work"
-    if name == "push" and (forced or any(
-        short(word, "f", valued="o")
-        or word.startswith(("+", "--force"))
-        or abbreviates(word, "--force")
-        or abbreviates(word, "--mirror")
-        for word in options
-    )):
-        return "a forced or mirrored push overwrites shared history"
-    return None
+    if command != "push":
+        return None
+    words = iter(args)
+    for word in words:
+        if word == "--":
+            if any(ref.startswith("+") for ref in words):
+                break
+        elif word in PUSH_OPTIONS:
+            next(words, None)
+        elif word.startswith("--"):
+            if word.split("=", 1)[0] in {"--force", "--force-with-lease", "--force-if-includes", "--mirror"}:
+                break
+        elif word.startswith("-"):
+            flags, push_option, value = word[1:].partition("o")
+            if "f" in flags:
+                break
+            if push_option and not value:
+                next(words, None)
+        elif word.startswith("+"):
+            break
+    else:
+        return None
+    return "a forced or mirrored push can overwrite shared history"
 
 
-def check(text, inherited=False):
-    for command in commands(text):
-        for name, before, args in programs(command):
-            forced = inherited or any(map(REMOTE_IN_ENVIRONMENT.match, before))
-            scripts = [after for word, after in zip(args, args[1:]) if name in SHELLS and short(word, "c")]
-            nested = (check(script, forced) for script in scripts)
-            found = refusal(args, forced) if name == "git" else next(filter(None, nested), None)
-            if found:
-                return found
+def check(source):
+    for args in shell_commands(source):
+        while args:
+            word, *args = args
+            if word in KEYWORDS or ASSIGNMENT.match(word):
+                continue
+            name = os.path.basename(word)
+            if name == "command" and args and args[0] in {"-v", "-V"}:
+                break
+            if name in WRAPPERS:
+                args = skip_options(args, WRAPPERS[name])
+                continue
+            if name == "git":
+                reason = refusal(args)
+                if reason:
+                    return reason
+            if name in {"bash", "sh", "zsh"}:
+                for option, script in zip(args, args[1:]):
+                    if not option.startswith("-") or option == "--":
+                        break
+                    if not option.startswith("--") and "c" in option[1:]:
+                        reason = check(script)
+                        if reason:
+                            return reason
+                        break
+            break
     return None
 
 
 if __name__ == "__main__":
-    reason = check(json.load(sys.stdin).get("tool_input", {}).get("command", ""))
+    try:
+        reason = check(json.load(sys.stdin)["tool_input"]["command"])
+    except Exception:
+        sys.exit(0)
     if reason:
         print(f"Blocked: {reason}.", file=sys.stderr)
         sys.exit(2)

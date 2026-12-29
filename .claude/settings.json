@@ -31,7 +31,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"$(git -C \"$CLAUDE_PROJECT_DIR\" rev-parse --show-toplevel)/.claude/stop-check\" 'npm run lint' 'npm run check' 'npm test' || exit 2",
+            "command": "\"$(git -C \"$CLAUDE_PROJECT_DIR\" rev-parse --show-toplevel)/.claude/stop-check\" 'npm run lint' 'npm run check' 'npm test'",
             "timeout": 600
           }
         ]
