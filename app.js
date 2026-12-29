@@ -17,6 +17,7 @@ import {
   sourceLabel,
   upcomingElections,
 } from "./src/lookup.mjs?v=20261021";
+import { assertElectionContent, assertGuideData } from "./src/data-rules.mjs";
 import { scheduleTimeout } from "./src/timer.mjs";
 
 const OFFICIAL_VOTING_SCHEDULE_URL =
@@ -56,6 +57,7 @@ const issuesContainer = document.querySelector("#issues");
 const raceTemplate = document.querySelector("#race-template");
 const newSearch = document.querySelector("#new-search");
 const copyLink = document.querySelector("#copy-link");
+const COPY_LINK_LABEL = copyLink.textContent;
 const reviewDate = document.querySelector("#review-date");
 const coverageSummary = document.querySelector("#coverage-summary");
 const heroElectionDate = document.querySelector("#hero-election-date");
@@ -79,11 +81,21 @@ let countyBoards;
 let activeElection;
 let scheduledElections = [];
 let activeQuery = "";
+let guideAddress = "";
+let copyVersion = 0;
 
 function replaceGuideUrl(query, countyId = null) {
-  const search = guideSearch({ query, countyId });
-  if (!search) return;
-  window.history.replaceState(null, "", `${window.location.pathname}${search}`);
+  copyVersion += 1;
+  copyLink.textContent = COPY_LINK_LABEL;
+  const url = new URL(window.location.href);
+  url.search = guideSearch({ query, countyId });
+  url.hash = "";
+  guideAddress = url.href;
+  try {
+    window.history.replaceState(null, "", guideAddress);
+  } catch (error) {
+    console.warn(error);
+  }
 }
 
 function displayDate(value, options = {}) {
@@ -397,6 +409,7 @@ function renderBallotCoverage(countyId = null) {
 }
 
 function showCountyResource(countyId) {
+  replaceGuideUrl(activeQuery, countyId);
   const county = locations.counties[countyId];
   countyResourceLabel.textContent = `${county.name} election office`;
   setHttpsHref(countyBoardLink, countyBoards[countyId]);
@@ -407,9 +420,30 @@ function showCountyResource(countyId) {
   countyResource.hidden = false;
 }
 
+function clearCounty() {
+  for (const node of [
+    coverageNotice,
+    countyChoicePrompt,
+    countyOptions,
+    countyResourceLabel,
+    localTitle,
+    localCoverageSummary,
+    localContainer,
+    localIssuesContainer,
+  ]) {
+    node.replaceChildren();
+  }
+  for (const link of [countyBoardLink, localSource]) {
+    link.removeAttribute("href");
+    link.removeAttribute("aria-label");
+  }
+  for (const section of [countyChoice, countyResource, localSection, localIssueSection]) {
+    section.hidden = true;
+  }
+}
+
 function showCounty(countyId) {
   const county = locations.counties[countyId];
-  replaceGuideUrl(activeQuery, countyId);
   renderBallotCoverage(countyId);
   const countyElection = activeElection.counties[countyId];
   const races = racesForCounty(countyId, activeElection.counties);
@@ -463,7 +497,12 @@ function renderCountyChoice(location, selectCounty = showCounty) {
       const button = document.createElement("button");
       button.type = "button";
       button.textContent = county.name;
-      button.addEventListener("click", () => selectCounty(county.id));
+      button.addEventListener("click", () => {
+        orFail(() => {
+          selectCounty(county.id);
+          countyBoardLink.focus();
+        });
+      });
       return button;
     }),
   );
@@ -483,6 +522,7 @@ function showGuide(query, { scroll = true, countyId = null } = {}) {
     return;
   }
 
+  clearCounty();
   const location = resolveLocation(query, locations);
   activeQuery = query;
   replaceGuideUrl(query);
@@ -498,11 +538,6 @@ function showGuide(query, { scroll = true, countyId = null } = {}) {
     : `“${query.trim()}” is not an Ohio ZIP code or place name this guide recognizes. ${
         hasBallotDetails ? "The statewide guide" : "The published election schedule"
       } is available below.`;
-
-  countyChoice.hidden = true;
-  countyResource.hidden = true;
-  localSection.hidden = true;
-  localIssueSection.hidden = true;
 
   if (!hasBallotDetails) {
     setNotice(
@@ -540,31 +575,54 @@ function showGuide(query, { scroll = true, countyId = null } = {}) {
   if (scroll) results.scrollIntoView({ block: "start" });
 }
 
+function showFailure(error) {
+  setControlsDisabled(true);
+  results.hidden = true;
+  dateCard.hidden = true;
+  reviewDate.parentElement.hidden = true;
+  heroElectionDate.textContent = "Election date unavailable";
+  coverageSummary.textContent = "Coverage is unavailable right now.";
+  dataStatus.hidden = false;
+  dataStatus.textContent = "Election data could not be loaded. Please try again later.";
+  console.error(error);
+}
+
+function orFail(action) {
+  try {
+    action();
+  } catch (error) {
+    showFailure(error);
+  }
+}
+
 setControlsDisabled(true);
 
 form.addEventListener("submit", (event) => {
   event.preventDefault();
-  showGuide(input.value);
+  orFail(() => showGuide(input.value));
 });
 
 for (const quickPick of quickPicks) {
   quickPick.addEventListener("click", () => {
     input.value = quickPick.dataset.location;
-    showGuide(input.value);
+    orFail(() => showGuide(input.value));
   });
 }
 
-const COPY_LINK_LABEL = copyLink.textContent;
-
 copyLink.addEventListener("click", async () => {
+  const version = ++copyVersion;
+  copyLink.textContent = COPY_LINK_LABEL;
+  let feedback = "Link copied";
   try {
-    await navigator.clipboard.writeText(window.location.href);
-    copyLink.textContent = "Link copied";
+    await navigator.clipboard.writeText(guideAddress);
   } catch {
-    copyLink.textContent = "Copy the address bar link";
+    if (window.location.href.split("#")[0] !== guideAddress) return;
+    feedback = "Copy the address bar link";
   }
+  if (version !== copyVersion) return;
+  copyLink.textContent = feedback;
   scheduleTimeout(() => {
-    copyLink.textContent = COPY_LINK_LABEL;
+    if (version === copyVersion) copyLink.textContent = COPY_LINK_LABEL;
   }, 4000);
 });
 
@@ -588,12 +646,16 @@ try {
     loadJson("./data/offices.json").then(({ offices: entries }) => entries),
     loadJson("./data/county-boards.json").then(({ counties }) => counties),
   ]);
+  assertGuideData({ data, locations, offices, countyBoards });
   scheduledElections = upcomingElections(data.elections);
   activeElection = scheduledElections[0];
+  for (const election of scheduledElections) assertElectionContent(election, locations, offices);
   reviewDate.textContent = displayDate(data.meta.last_reviewed);
+  reviewDate.parentElement.hidden = false;
 
   if (!activeElection) {
     heroElectionDate.textContent = "No upcoming election published";
+    coverageSummary.textContent = "No upcoming election data is published yet.";
     const scheduleLink = document.createElement("a");
     setHttpsHref(scheduleLink, OFFICIAL_VOTING_SCHEDULE_URL);
     scheduleLink.target = "_blank";
@@ -617,8 +679,5 @@ try {
     }
   }
 } catch (error) {
-  dataStatus.hidden = false;
-  dataStatus.textContent = "Election data could not be loaded. Please try again later.";
-  setControlsDisabled(true);
-  console.error(error);
+  showFailure(error);
 }

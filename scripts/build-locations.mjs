@@ -145,6 +145,7 @@ export async function buildLocations({ zcta, pop, geonames, today }) {
 
     zips[zip] = {
       county_ids: countyIds,
+      county_count: parts.size,
       source: SOURCES.zcta.id,
       order_basis: countyIds.length === 1 ? "single-county" : basis,
     };
@@ -162,7 +163,7 @@ export async function buildLocations({ zcta, pop, geonames, today }) {
     }
 
     if (!zctaParts.has(zip) && !zips[zip]) {
-      zips[zip] = { county_ids: [slug], source: SOURCES.geonames.id, order_basis: "single-county" };
+      zips[zip] = { county_ids: [slug], county_count: 1, source: SOURCES.geonames.id, order_basis: "single-county" };
       geonamesOnlyZips += 1;
     }
 
@@ -192,7 +193,12 @@ export async function buildLocations({ zcta, pop, geonames, today }) {
       .sort(([leftSlug, left], [rightSlug, right]) => right - left || leftSlug.localeCompare(rightSlug))
       .map(([slug]) => slug);
     if (countyIds.length > 1) multiCountyPlaces += 1;
-    placeOutput[key] = { display_name, county_ids: countyIds, source: SOURCES.geonames.id };
+    placeOutput[key] = {
+      display_name,
+      county_ids: countyIds,
+      county_count: counties.size,
+      source: SOURCES.geonames.id,
+    };
   }
 
   const countyOutput = {};
@@ -212,6 +218,7 @@ export async function buildLocations({ zcta, pop, geonames, today }) {
         state: "Ohio",
         note: "Generated file. Do not hand-edit; re-run the build script.",
         sources: Object.values(SOURCES),
+        county_counts_recorded: true,
         counts: {
           counties: Object.keys(countyOutput).length,
           zips: Object.keys(sortedZips).length,
