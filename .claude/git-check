@@ -1,0 +1,209 @@
+#!/usr/bin/env python3
+# Catch the common spellings of a hard reset and a forced or mirrored push.
+# This reads command text only. Git config, aliases, scripts, variables and
+# unusual shell syntax, such as nested arithmetic, can hide a command from it.
+# Server branch protection is the real safeguard where enabled.
+import json
+import os
+import re
+import shlex
+import sys
+
+REDIRECT = re.compile(r"(?:[0-9]*(?:<<<|<<-?|<>|>>|>[&|]?|<&?)|&>>?)")
+WORD = re.compile(r"""'[^']*'|\\[\s\S]|\$(?!\()|[^\s"'\\$;&|()<>]+""")
+QUOTED = re.compile(r'\\[\s\S]|\$(?!\()|[^"\\$]+')
+ARITHMETIC = re.compile(r"\$?\(\([^\n]*?\)\)")
+DRY_RUN = re.compile(r"--dry-run|-[a-np-z46]*n[a-z46]*")
+ASSIGNMENT = re.compile(r"[a-zA-Z_]\w*=")
+KEYWORDS = {"if", "then", "elif", "else", "while", "until", "do", "!", "{", "}"}
+WRAPPERS = {
+    "env": "-u -C -P --unset --chdir",
+    "sudo": "-u -g -h -p -C -T -R -D --user --group --host --prompt "
+            "--close-from --command-timeout --chroot --chdir",
+    "xargs": "-a -d -E -I -L -n -P -s --arg-file --delimiter --eof --replace "
+             "--max-lines --max-args --max-procs --max-chars",
+    "time": "-f -o --format --output",
+    "exec": "-a",
+    "command": "",
+    "nohup": "",
+}
+GIT_OPTIONS = "-C -c --git-dir --work-tree --namespace --config-env --super-prefix"
+PUSH_OPTIONS = {"--push-option", "--receive-pack", "--exec", "--repo"}
+
+
+def shell_commands(source):
+    pos = 0
+    commands = []
+
+    def word():
+        nonlocal pos
+        double = False
+        parts = []
+        while pos < len(source):
+            arithmetic = ARITHMETIC.match(source, pos)
+            if arithmetic and source[pos] == "$":
+                parts.append("$()")
+                pos = arithmetic.end()
+            elif source.startswith("$(", pos):
+                pos += 2
+                scan(substitution=True)
+                parts.append("$()")
+            elif source[pos] == '"':
+                double = not double
+                parts.append('"')
+                pos += 1
+            else:
+                match = (QUOTED if double else WORD).match(source, pos)
+                if not match:
+                    break
+                parts.append(match[0])
+                pos = match.end()
+        if double or not parts:
+            raise ValueError("Unfinished shell word")
+        return "".join(parts)
+
+    def scan(substitution=False):
+        nonlocal pos
+        args, heredocs = [], []
+        redirect = ""
+        depth = 0
+        while pos < len(source):
+            char = source[pos]
+            if char == "#":
+                newline = source.find("\n", pos)
+                pos = len(source) if newline < 0 else newline
+                continue
+            if char in " \t\r" or source.startswith("\\\n", pos):
+                pos += 2 if char == "\\" else 1
+                continue
+            match = ARITHMETIC.match(source, pos)
+            if match and char == "(":
+                pos = match.end()
+                continue
+            match = REDIRECT.match(source, pos)
+            if match:
+                redirect = match[0].lstrip("0123456789")
+                pos = match.end()
+                continue
+            if char in ";&|()\n":
+                commands.append(args)
+                args, redirect = [], ""
+                pos += 1
+                if char == ")" and depth == 0 and substitution:
+                    return
+                depth += (char == "(") - (char == ")" and depth > 0)
+                if char == "\n":
+                    for delimiter, strip_tabs in heredocs:
+                        while pos < len(source):
+                            end = source.find("\n", pos)
+                            if end < 0:
+                                end = len(source)
+                            line, pos = source[pos:end], end + 1
+                            if (line.lstrip("\t") if strip_tabs else line) == delimiter:
+                                break
+                    heredocs.clear()
+                continue
+            raw = word()
+            value = shlex.split(raw.replace("\\\n", ""), comments=False)[0]
+            if redirect in {"<<", "<<-"}:
+                heredocs.append((value, redirect == "<<-"))
+            if not redirect:
+                args.append(value)
+            redirect = ""
+        commands.append(args)
+
+    scan()
+    return commands
+
+
+def skip_options(args, valued):
+    valued = set(valued.split())
+    while args and args[0].startswith("-"):
+        option, *args = args
+        if option in valued:
+            args = args[1:]
+        elif option == "--":
+            break
+        elif not option.startswith("--"):
+            for index, flag in enumerate(option[1:], 2):
+                if "-" + flag in valued:
+                    if index == len(option):
+                        args = args[1:]
+                    break
+    return args
+
+
+def refusal(args):
+    args = skip_options(args, GIT_OPTIONS)
+    if not args:
+        return None
+    command, *args = args
+    if command == "reset" and "--hard" in args[:args.index("--") if "--" in args else len(args)]:
+        return "git reset --hard throws away work"
+    if command != "push":
+        return None
+    if any(DRY_RUN.fullmatch(arg) for arg in args):
+        return None
+    words = iter(args)
+    for word in words:
+        if word == "--":
+            if any(ref.startswith("+") for ref in words):
+                break
+        elif word in PUSH_OPTIONS:
+            next(words, None)
+        elif word.startswith("--"):
+            if word.split("=", 1)[0] in {"--force", "--force-with-lease", "--force-if-includes", "--mirror"}:
+                break
+        elif word.startswith("-"):
+            flags, push_option, value = word[1:].partition("o")
+            if "f" in flags:
+                break
+            if push_option and not value:
+                next(words, None)
+        elif word.startswith("+"):
+            break
+    else:
+        return None
+    return "a forced or mirrored push can overwrite shared history"
+
+
+def check(source):
+    for args in shell_commands(source):
+        while args:
+            word, *args = args
+            if word in KEYWORDS or ASSIGNMENT.match(word):
+                continue
+            name = os.path.basename(word)
+            if name == "command" and args and args[0] in {"-v", "-V"}:
+                break
+            if name in WRAPPERS:
+                args = skip_options(args, WRAPPERS[name])
+                continue
+            if name == "git":
+                reason = refusal(args)
+                if reason:
+                    return reason
+            if name in {"bash", "sh", "zsh"}:
+                runs_text = False
+                while args and args[0][:1] in {"-", "+"} and args[0] != "--":
+                    option, *args = args
+                    if not option.startswith("--"):
+                        runs_text = runs_text or "c" in option
+                        if option[-1] in "oO":
+                            args = args[1:]
+                reason = check(args[0]) if runs_text and args else None
+                if reason:
+                    return reason
+            break
+    return None
+
+
+if __name__ == "__main__":
+    try:
+        reason = check(json.load(sys.stdin)["tool_input"]["command"])
+    except Exception as error:
+        print(f"git-check could not read this command, so it was not checked: {error!r}", file=sys.stderr)
+        sys.exit(1)
+    if reason:
+        print(f"Blocked: {reason}.", file=sys.stderr)
+        sys.exit(2)

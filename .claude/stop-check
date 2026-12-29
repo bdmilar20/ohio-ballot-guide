@@ -1,0 +1,155 @@
+#!/usr/bin/env python3
+# A stop cycle can block at most three times. After that it lets the agent
+# stop with a warning if checks still fail. CI is the real gate.
+# A pass is reused until a tracked or new file changes. Ignored folders such as
+# node_modules are not watched.
+import hashlib
+import json
+import os
+from pathlib import Path
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+
+HOME_REPO = Path(__file__).resolve().parent.parent
+DEADLINE = time.monotonic() + 570
+MAX_BLOCKS = 3
+
+
+def git(cwd, *args):
+    return os.fsdecode(subprocess.check_output(
+        ["git", "--no-optional-locks", "-C", str(cwd), *args],
+        timeout=max(1, DEADLINE - time.monotonic()),
+    ))
+
+
+def absolute(cwd, *args):
+    return git(cwd, "rev-parse", "--path-format=absolute", *args).removesuffix("\n")
+
+
+def repo_root(cwd):
+    try:
+        if absolute(cwd, "--git-common-dir") == absolute(HOME_REPO, "--git-common-dir"):
+            return Path(absolute(cwd, "--show-toplevel"))
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return HOME_REPO
+
+
+def content(path):
+    if path.is_symlink():
+        return os.readlink(path)
+    if not path.is_file() or path.name.startswith(".env"):
+        return None
+    return [path.stat().st_mode & 0o111, hashlib.sha256(path.read_bytes()).hexdigest()]
+
+
+def fingerprint(root, commands):
+    names = git(root, "ls-files", "-z", "--cached", "--others", "--exclude-standard").split("\0")
+    files = [(name, content(root / name)) for name in sorted(set(names)) if name]
+    return hashlib.sha256(json.dumps([files, commands]).encode()).hexdigest()
+
+
+def load(file):
+    try:
+        return json.loads(file.read_text())
+    except (OSError, ValueError, RecursionError):
+        return None
+
+
+def previous(file):
+    state = load(file)
+    if (isinstance(state, list) and 1 <= len(state) <= MAX_BLOCKS
+            and all(isinstance(item, str) and len(item) == 64
+                    and set(item) <= set("0123456789abcdef") for item in state)
+            and len(set(state)) == len(state)):
+        return state
+    return None
+
+
+def save(file, state):
+    try:
+        file.write_text(json.dumps(state))
+    except OSError:
+        return False
+    return load(file) == state
+
+
+def run(command, root):
+    env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
+    env.pop("NODE_USE_SYSTEM_CA", None)
+    env.pop("NODE_TEST_CONTEXT", None)
+    with tempfile.TemporaryFile() as log:
+        process = subprocess.Popen(command, shell=True, cwd=root, env=env, stdin=subprocess.DEVNULL,
+                                   stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+        note = ""
+        try:
+            status = process.wait(timeout=max(1, DEADLINE - time.monotonic()))
+        except subprocess.TimeoutExpired:
+            status, note = 1, "\nTimed out."
+        finally:
+            if process.poll() is None:
+                os.killpg(process.pid, signal.SIGKILL)
+                process.wait()
+        if not status:
+            return None
+        log.seek(max(0, log.seek(0, os.SEEK_END) - 6000))
+        return f"{log.read().decode(errors='replace')}{note}\nFailed: {command}"
+
+
+def block(reason, last):
+    if last:
+        print(json.dumps({"systemMessage": f"Checks still fail. Stopping without a pass.\n{reason}".strip()}))
+        return 0
+    print(f"{reason}\nFix the cause before finishing.", file=sys.stderr)
+    return 2
+
+
+def passed(failures):
+    try:
+        failures.unlink(missing_ok=True)
+    except OSError:
+        pass
+    return 0
+
+
+def main(commands, cwd, session, continuing):
+    root = repo_root(cwd)
+    git_folder = Path(absolute(root, "--git-path", "."))
+    passes = git_folder / "stop-check.json"
+    failures = git_folder / f"stop-check-{hashlib.sha256(str(session).encode()).hexdigest()[:16]}.json"
+    current = fingerprint(root, commands)
+    if load(passes) == {"passed": current}:
+        return passed(failures)
+    state = previous(failures) if continuing else []
+    if state and current in state:
+        return block("", True)
+    failure = next(filter(None, (run(command, root) for command in commands)), None)
+    if failure is None:
+        save(passes, {"passed": current})
+        return passed(failures)
+    if state is None or len(state) >= MAX_BLOCKS:
+        return block(failure, True)
+    saved = save(failures, [*state, current])
+    return block(failure, continuing and not saved)
+
+
+def hook():
+    try:
+        event = json.load(sys.stdin)
+        again = event.get("stop_hook_active", False)
+        if type(again) is not bool:
+            raise ValueError("stop_hook_active is not true or false")
+    except Exception as error:
+        print(f"stop-check could not read its input, so nothing was checked: {error!r}", file=sys.stderr)
+        return 1
+    try:
+        return main(sys.argv[1:], event.get("cwd") or HOME_REPO, event.get("session_id"), again)
+    except Exception as error:
+        return block(error, again)
+
+
+if __name__ == "__main__":
+    sys.exit(hook())
